@@ -3,7 +3,7 @@
 \docType{data}
 \name{WAprcp}
 \alias{WAprcp}
-\title{Top 50 daily precipitation values over Washington State}
+\title{Top 50 Daily Precipitation Values over Washington State}
 \format{
 A list with three components:
 \describe{

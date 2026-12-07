@@ -1,4 +1,4 @@
-#' Summary method for a fitted \code{evgmrf} object
+#' Summary Method for a Fitted \code{evgmrf} Object
 #'
 #' @param object a fitted \code{evgmrf} object
 #' @param ... not used
@@ -69,14 +69,7 @@ summary.evgmrf <- function(object, ...) {
   }
   out$fixed_table <- beta_table
   out$names <- object$names
-  out$hyper <- .pars2hyper(object$par, object$Qd$hyper, object$Qd$hyper_swap)
-  names(out$hyper) <- object$names$response[out$GMRF[[1]]]
-  for (i in seq_along(out$hyper)) for (j in seq_along(out$hyper[[i]])) {
-    if (length(out$hyper[[i]][[j]]) > 1) {
-      nij <- length(out$hyper[[i]][[j]])
-      names(out$hyper[[i]][[j]]) <- paste0(names(out$hyper[[i]])[j], '_', 1:nij)
-    }
-  }
+  out$hyper <- .hyper_named(object)
   class(out) <- "summary.evgmrf"
   out
 }
@@ -114,8 +107,7 @@ print.summary.evgmrf <- function(x, ...) {
   cat('\n', tail(GMRF_titles, 1), '\n')
   for (i in seq_along(x$hyper)) {
     cat(paste0(' -- ', names(x$hyper)[i], ':\n', sep = ''))
-    hyper_formatted <- unlist(lapply(x$hyper[[i]], format, digits = 4))
-    hyper_vec <- paste0(unlist(lapply(x$hyper[[i]], names)), ' = ', hyper_formatted)
+    hyper_vec <- .hyper_labels(x$hyper[[i]])
     cat(' ---', paste0(hyper_vec, collapse = ', '), '\n')
   }
   cat("\n ** log-likelihood **\n")
@@ -124,12 +116,42 @@ print.summary.evgmrf <- function(x, ...) {
   invisible(x)
 }
 
-#' Print a fitted \code{evgmrf} object
+## "name = value" labels for the hyper-parameters of one GMRF parameter. Names
+## come from the list, not from the values, so fixed (user-supplied) values,
+## which carry no names of their own, are labelled correctly; vector-valued
+## ones are labelled by their (numbered) element names.
+.hyper_labels <- function(h) {
+  unlist(lapply(seq_along(h), function(j) {
+    hj <- h[[j]]
+    nm <- if (length(hj) > 1 && !is.null(names(hj))) names(hj) else names(h)[j]
+    paste0(nm, ' = ', format(as.vector(hj), digits = 4))
+  }))
+}
+
+## hyper-parameter estimates, by GMRF parameter, with vector-valued ones numbered
+.hyper_named <- function(object) {
+  hyper <- .pars2hyper(object$par, object$Qd$hyper, object$Qd$hyper_swap)
+  names(hyper) <- object$names$response[object$gmrf]
+  for (i in seq_along(hyper)) for (j in seq_along(hyper[[i]])) {
+    if (length(hyper[[i]][[j]]) > 1) {
+      nij <- length(hyper[[i]][[j]])
+      names(hyper[[i]][[j]]) <- paste0(names(hyper[[i]])[j], '_', 1:nij)
+    }
+  }
+  hyper
+}
+
+#' Print a Fitted \code{evgmrf} Object
+#'
+#' Prints the call, the family, the grid size, the GMRF structure of each
+#' parameter, the estimated hyper-parameters and the log-likelihoods. Use
+#' \code{\link{summary.evgmrf}} for the parametric terms and their standard
+#' errors.
 #'
 #' @param x a fitted \code{evgmrf} object
 #' @param ... not used
 #'
-#' @return The call of the \code{evgmrf} object
+#' @return The \code{evgmrf} object, invisibly.
 #'
 #' @examples
 #'
@@ -143,11 +165,39 @@ print.summary.evgmrf <- function(x, ...) {
 #' @export
 print.evgmrf <- function(x, ...) {
   if (!missing(...)) warning("extra arguments discarded")
-  print(x$call)
+  nms <- x$names$response
+  cat("Call:\n", paste(deparse(x$call), collapse = "\n"), "\n\n", sep = "")
+  cat(" ** Model **\n")
+  cat(" - Family: ", toupper(x$family), " (", paste(nms, collapse = ", "),
+      ")\n", sep = "")
+  cat(" - Grid: ", x$nx, " x ", x$ny, " (", x$n, " cells, ",
+      sum(!x$no_data), " with data; ", x$nobs, " observations)\n", sep = "")
+  cat("\n ** GMRF terms **\n")
+  for (i in seq_along(nms)) {
+    if (isTRUE(x$gmrf[i])) {
+      cat(sprintf(" - %s: %s (order %s)\n", nms[i], toupper(x$model[i]),
+                  x$order[i]))
+    } else {
+      cat(sprintf(" - %s: None\n", nms[i]))
+    }
+  }
+  if (any(x$gmrf)) {
+    hyper <- .hyper_named(x)
+    cat("\n ** Hyper-parameter estimates **\n")
+    for (i in seq_along(hyper)) {
+      hyper_vec <- .hyper_labels(hyper[[i]])
+      cat(paste0(' - ', names(hyper)[i], ': ', paste0(hyper_vec, collapse = ', '), '\n'))
+    }
+  }
+  cat("\n ** log-likelihood **\n")
+  for (i in seq_along(x$logLik))
+    cat(' - ', names(x$logLik)[i], ':', c(' ', '   ', '  ')[i],
+        format(x$logLik[[i]], digits = 7), '\n', sep = '')
+  cat("\nUse summary() for parametric terms and their standard errors.\n")
   invisible(x)
 }
 
-#' Log-likelihood from a fitted \code{evgmrf} object
+#' Log-Likelihood from a Fitted \code{evgmrf} Object
 #'
 #' @param object a fitted \code{evgmrf} object
 #' @param ... not used

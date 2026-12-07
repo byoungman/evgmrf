@@ -1,4 +1,4 @@
-#' Control parameters for evgmrf model optimization
+#' Control Parameters for evgmrf Model Optimization
 #'
 #' Define convergence thresholds, finite difference structures, and regularisation 
 #' adjustments for the internal numerical solvers used by \code{\link{evgmrf}}.
@@ -29,6 +29,29 @@
 #'   over four iterations for the REML optimization process. Defaults to \code{1e-4}.
 #' @param reml_fntol A scalar setting the function tolerance for the REML 
 #'   optimization process. Defaults to \code{1e-6}.
+#' @param reml_safe Logical; if \code{TRUE} (the default), the outer BFGS
+#'   iterations keep a step that lowers the REML criterion even if it fails the
+#'   curvature condition for updating the inverse Hessian approximation,
+#'   skipping the update, and, instead of stopping with a large gradient, reset
+#'   the approximation to a scaled identity and continue, up to five times.
+#'   With \code{FALSE}, such steps are rejected.
+#' @param reml_probit_max A positive number: the probit-scale hyper-parameters
+#'   (\code{rho}) are restricted to \eqn{[-m, m]} on the probit
+#'   scale during the outer iterations, i.e. to \eqn{[\Phi(-m), \Phi(m)]}, with
+#'   \eqn{m} this value. This stops them running off to a boundary, where the
+#'   criterion is flat, and a parameter at a bound is treated as converged.
+#'   Defaults to \code{6}; \code{Inf} removes the bounds.
+#' @param reml_lognu_max A positive number: the weights \code{nu} of the higher
+#'   orders in an additive combination of orders, which are estimated on the
+#'   log scale, are restricted to \eqn{[-m, m]} on that scale during the outer
+#'   iterations, i.e. to \eqn{[e^{-m}, e^{m}]}, with \eqn{m} this value.
+#'   Defaults to \code{10}.
+#' @param reml_hyperprior \code{NULL} (the default) or a numeric vector
+#'   \code{c(a, b)} of values of at least 1: a Beta(a, b) prior on each
+#'   \code{rho} hyper-parameter, which is added to the criterion minimised by the
+#'   outer iterations, as a function of \code{rho} itself. Values close to 1,
+#'   e.g. \code{c(1.01, 1.01)}, act as a weak barrier away from 0 and 1. The
+#'   restricted log-likelihood returned and printed does not include it.
 #' @param reml_alpha0 A scalar setting the initial line search multiplier for the REML 
 #'   optimization process. Defaults to \code{1}.    
 #' @param reml_rho0 A scalar setting the multiplicative rate at which the line search 
@@ -40,8 +63,10 @@
 #'   to \code{Eigen::SimplicialLLT}). If explicitly set to \code{"Cholesky"}, 
 #'   \code{super} is automatically forced to \code{TRUE} and \code{Matrix::Cholesky}
 #'   is used with \code{super = TRUE}. Only recommended with \code{Matrix(>=1.8-0)}.
-#' @param phi.tol A numeric convergence tolerance threshold for the model's 
-#'   spatial \code{phi} parameters. Defaults to \code{1e-5}.
+#' @param phi.tol Bounds the \code{rho} parameters of \code{"car"} and
+#'   \code{"bym2"} models away from 0 and 1. Defaults to \code{1e-5}. (It no longer
+#'   sets the small ridge that makes intrinsic structure matrices proper, which is
+#'   now fixed at \code{1e-9}, so that it doesn't affect the restricted likelihood.)
 #' @param grad_mult A numeric penalty coefficient applied during outer REML optimization. 
 #'   If any unpenalised inner optimization gradient coordinate exceeds an absolute 
 #'   threshold of 1, this value is added directly as a discrete penalty to the objective 
@@ -85,7 +110,8 @@ evgmrf.control <- function(eps = 5e-3, it0 = 20, step_size = 0.2, reml_eps = 5e-
                            reml_direction = 'ad-hoc', reml_steptol = 1e-4, 
                            reml_stepmax = 2.5, reml_itlim = 1e2, reml_gradtol = 1e-2,
                            reml_dgradtol = 1e-4, reml_fntol = 1e-6, reml_alpha0 = 1,
-                           reml_rho0 = .1,
+                           reml_rho0 = .1, reml_safe = TRUE, reml_probit_max = 6, reml_lognu_max = 10,
+                           reml_hyperprior = NULL,
                            line_search_mult = 1,
                            inner_optim = 'chol',
                            phi.tol = 1e-5, grad_mult = 0, par_mult = .1, 
@@ -99,7 +125,9 @@ evgmrf.control <- function(eps = 5e-3, it0 = 20, step_size = 0.2, reml_eps = 5e-
     reml_direction = reml_direction, reml_steptol = reml_steptol, 
     reml_stepmax = reml_stepmax, reml_itlim = reml_itlim, 
     reml_gradtol = reml_gradtol, reml_fntol = reml_fntol, reml_dgradtol = reml_dgradtol,
-    reml_alpha0 = reml_alpha0, reml_rho0 = reml_rho0,
+    reml_alpha0 = reml_alpha0, reml_rho0 = reml_rho0, reml_safe = reml_safe,
+    reml_probit_max = reml_probit_max, reml_lognu_max = reml_lognu_max,
+    reml_hyperprior = reml_hyperprior,
     line_search_mult = line_search_mult, inner_optim = inner_optim,
     phi.tol = phi.tol, grad_mult = grad_mult, par_mult = par_mult, 
     update = update, openmp = openmp, threads = threads, 

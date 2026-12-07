@@ -86,7 +86,10 @@
       if (!stepokay) {
         report <- c("step tolerance reached")
       } else {
-        theta1 <- pars - step
+        ## as.vector(): otherwise arithmetic copies step0's attributes
+        ## (gradient, Hessian, ...) onto theta1, and so onto the returned
+        ## pars, where they take precedence over those at the solution
+        theta1 <- pars - as.vector(step)
         if (!is.null(attr2pass))
           attributes(theta1)[attr2pass] <- attributes(f0)[attr2pass]
         names(theta1) <- nms
@@ -336,9 +339,7 @@
 
 .BFGS <- function(pars, fn, gfn, ..., control, trace = 0, 
                   attr2pass = 'beta') {
-                  # attr2return = list(finalnames = 'beta',
-                  #                    workingnames = 'beta')) {
-                  # 
+
   steptol <- control$steptol
   itlim <- control$itlim
   fntol <- control$fntol
@@ -349,13 +350,50 @@
   if (is.null(dgradtol))
     dgradtol <- 1e-4
   
+  ## optional safeguards (control$safe = TRUE): accept descent steps whose
+  ## update fails the curvature condition, skipping the update; and, instead
+  ## of stopping with a large gradient, reset the inverse Hessian to a scaled
+  ## identity and carry on
+  safe <- isTRUE(control$safe)
+  stall_gradtol <- if (is.null(control$stall_gradtol)) gradtol else control$stall_gradtol
+  max_resets <- if (is.null(control$max_resets)) 5 else control$max_resets
+  resets <- skipped <- 0
+  just_reset <- FALSE
+  scale_I <- 1                                   # s'y / y'y from the last good update
+  can_reset <- function()
+    safe && gg[1] > stall_gradtol && !just_reset && resets < max_resets
+  do_reset <- function() {
+    iH <<- scale_I * I
+    resets <<- resets + 1
+    just_reset <<- TRUE
+    s0 <- crossprod(iH, gp)
+    s0[act] <- 0
+    b <- max(abs(s0))
+    if (b > stepmax) s0 <- s0 * stepmax / b
+    step0 <<- s0
+    alpha <<- 1
+  }
+  
   nms <- names(pars)
+  
+  ## optional box constraints (control$lower, control$upper): steps are
+  ## clamped to them, and for convergence and the search direction the
+  ## gradient is zeroed where a parameter is at a bound and the gradient
+  ## would take it outside
+  lower <- if (is.null(control$lower)) rep(-Inf, length(pars)) else control$lower
+  upper <- if (is.null(control$upper)) rep(Inf, length(pars)) else control$upper
+  bounded <- any(is.finite(lower)) || any(is.finite(upper))
+  at_bound <- function(g, p)
+    (p <= lower + 1e-8 & g > 0) | (p >= upper - 1e-8 & g < 0)
   
   it <- 0
   okay <- TRUE
   f0 <- fn(pars, ...)
   g1 <- NULL
-  I <- iH <- diag(length(pars))
+  ## control$iH0 optionally gives a starting inverse Hessian approximation
+  I <- diag(length(pars))
+  iH <- if (is.null(control$iH0)) I else control$iH0
+  updated <- FALSE
   attr(pars, 'first') <- FALSE
   
   while (okay) {
@@ -368,10 +406,13 @@
     } else {
       g <- g1
     }
-    gg <- c(max(abs(g)), gg)
+    act <- if (bounded) at_bound(g, as.vector(pars)) else rep(FALSE, length(g))
+    gp <- g
+    gp[act] <- 0
+    gg <- c(max(abs(gp)), gg)
     
     if (trace)
-      .itreport(f0, g, it - 1)
+      .itreport(f0, gp, it - 1)
     
     if (gg[1] < gradtol) {
       report <- c("gradient tolerance reached")
@@ -379,28 +420,22 @@
     }
     
     if (abs(diff(range(gg[1:4]))) < dgradtol) {
-      report <- c("gradient difference tolerance reached")
-      break
+      if (can_reset()) {
+        iH <- scale_I * I
+        resets <- resets + 1
+        just_reset <- TRUE
+        gg[2:4] <- 1e6 * 1:3                     # so it doesn't re-trigger straight away
+      } else {
+        report <- c("gradient difference tolerance reached")
+        break
+      }
     }
     
-    # if (it > 1) g0 <- g
-    # if (!is.null(g1)) {
-    #   g <- g1
-    # } else {
-    #   attr(pars, "beta") <- attr(f0, "beta")
-    #   g <- gfn(pars, ...)
-    # }
-    # if (trace) 
-    #   .itreport(f0, g, it - 1)
-    # if (mean(abs(g)) < gradtol) {
-    #   report <- c("gradient tolerance reached")
-    #   break
-    # }
-    step0 <- crossprod(iH, g)
+    step0 <- crossprod(iH, gp)
+    step0[act] <- 0
     biggest <- max(abs(step0))
     if (biggest > stepmax)
       step0 <- step0 * stepmax / biggest
-    # step0 <- sign(step0) * pmin(abs(step0), stepmax)
     alpha <- 1
     report <- NULL
     ls <- TRUE
@@ -408,9 +443,13 @@
       step <- alpha * step0
       stepokay <- sqrt(sum(step^2)) > steptol
       if (!stepokay) {
-        report <- c('step tolerance reached')
+        if (can_reset()) do_reset() else report <- c('step tolerance reached')
       } else {
         theta1 <- pars - step
+        if (bounded) {
+          theta1[] <- pmin(pmax(as.vector(theta1), lower), upper)
+          step <- as.vector(pars) - as.vector(theta1)   # the step actually taken
+        }
         if (!is.null(attr2pass))
           attributes(theta1)[attr2pass] <- attributes(f0)[attr2pass]
         names(theta1) <- nms
@@ -426,14 +465,28 @@
             yk <- g1 - g
             denom <- sum(- yk * step)
             if (denom <= 0 || !is.finite(denom)) {
-              d <- 1
+              if (safe) skipped <- skipped + 1 else d <- 1   # safe: accept step, skip update
             } else {
+              iH_old <- iH
+              ## optional: before the first update, scale the identity by
+              ## s'y / y'y (Nocedal & Wright, 2006, eq. 6.20)
+              if (isTRUE(control$scale0) && !updated)
+                iH <- denom / sum(yk^2) * I
+              updated <- TRUE
               t1 <- I - tcrossprod(- step, yk) / denom
               t2 <- I - tcrossprod(yk, - step) / denom
               t3 <- tcrossprod(- step) / denom
               iH <- t1 %*% iH %*% t2 + t3
-              if (any(!is.finite(iH))) 
-                d <- 1
+              if (any(!is.finite(iH))) {
+                if (safe) {
+                  iH <- iH_old
+                  skipped <- skipped + 1
+                } else {
+                  d <- 1
+                }
+              } else {
+                scale_I <- denom / sum(yk^2)
+              }
             }
           }
         }
@@ -444,9 +497,10 @@
             attributes(pars)[attr2pass] <- attributes(f0)[attr2pass]
           ls <- FALSE
           g <- g1
+          just_reset <- FALSE
         } else {
           if (abs(d) < fntol) {
-            report <- 'function tolerance reached'
+            if (can_reset()) do_reset() else report <- 'function tolerance reached'
           } else {
             alpha <- .5 * alpha
           }
@@ -471,7 +525,7 @@
   }
   out$gradient <- g
   out$Hessian <- NULL
-  # if (!is.null(attr2return))
-  #   out[attr2return$finalnames] <- attributes(f0)[attr2return$workingnames]
+  out$resets <- resets
+  out$skipped_updates <- skipped
   out
 }

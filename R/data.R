@@ -1,4 +1,4 @@
-#' Colorado daily precipitation annual order statistics
+#' Colorado Daily Precipitation Annual Order Statistics
 #'
 #' The five largest daily precipitation values in each year, for each cell of
 #' a 28 by 16 longitude/latitude grid covering Colorado, for 56 years
@@ -71,7 +71,7 @@
 #' }
 NULL
 
-#' Colorado daily precipitation above 20mm
+#' Colorado Daily Precipitation Above 20mm
 #'
 #' A list of grid longitude (\code{x}) and latitude (\code{y}) values and an 
 #' array (\code{prcp}) of daily precipitation amounts above 20mm (\code{threshold})
@@ -93,7 +93,7 @@ NULL
 #'
 NULL
 
-#' Colorado daily precipitation top 50
+#' Colorado Daily Precipitation Top 50
 #'
 #' The 50 largest daily precipitation values over the 56-year simulation
 #' period (1950-2005), stored in decreasing order, for each cell of a 28 by 16
@@ -153,7 +153,7 @@ NULL
 #' }
 NULL
 
-#' Colorado county annual maxima of daily precipitation
+#' Colorado County Annual Maxima of Daily Precipitation
 #'
 #' Annual maxima of daily precipitation for the 64 counties of Colorado over
 #' 56 years, together with the county boundaries and the adjacency structure
@@ -222,7 +222,7 @@ NULL
 #' }
 NULL
 
-#' Top 50 daily precipitation values over Washington State
+#' Top 50 Daily Precipitation Values over Washington State
 #'
 #' Simulated daily precipitation extremes over Washington State, taken from
 #' the North American CORDEX (NA-CORDEX) archive. For each grid cell, the 50

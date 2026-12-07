@@ -2,7 +2,7 @@
 % Please edit documentation in R/helper.R
 \name{tighten}
 \alias{tighten}
-\title{Reducing array dimensions to drop NA-filled dimensions}
+\title{Reducing Array Dimensions to Drop NA-Filled Dimensions}
 \usage{
 tighten(x)
 }

@@ -3,7 +3,7 @@
 \docType{data}
 \name{COorder}
 \alias{COorder}
-\title{Colorado daily precipitation annual order statistics}
+\title{Colorado Daily Precipitation Annual Order Statistics}
 \format{
 A list with four components:
 \describe{

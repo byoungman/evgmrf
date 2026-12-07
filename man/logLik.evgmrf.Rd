@@ -2,7 +2,7 @@
 % Please edit documentation in R/S3.R
 \name{logLik.evgmrf}
 \alias{logLik.evgmrf}
-\title{Log-likelihood from a fitted \code{evgmrf} object}
+\title{Log-Likelihood from a Fitted \code{evgmrf} Object}
 \usage{
 \method{logLik}{evgmrf}(object, ...)
 }
@@ -15,7 +15,7 @@
 A scalar
 }
 \description{
-Log-likelihood from a fitted \code{evgmrf} object
+Log-Likelihood from a Fitted \code{evgmrf} Object
 }
 \examples{
 

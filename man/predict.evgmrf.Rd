@@ -2,7 +2,7 @@
 % Please edit documentation in R/predict.R
 \name{predict.evgmrf}
 \alias{predict.evgmrf}
-\title{Predictions and standard errors from a fitted \code{evgmrf} object}
+\title{Predictions and Standard Errors from a Fitted \code{evgmrf} Object}
 \usage{
 \method{predict}{evgmrf}(
   object,
@@ -42,7 +42,9 @@ automatically overridden to evaluate on the quantile scale. Defaults to \code{"l
 predictions alongside point estimates. Defaults to \code{FALSE}.}
 
 \item{prob}{A scalar or vector of probabilities mapping to the target extreme value
-quantiles to be estimated. Defaults to \code{NULL}.}
+quantiles to be estimated, e.g. \code{prob = 1 - 1 / 100} for 100-year
+return levels from a \code{"gev"} fit. Defaults to \code{NULL}. For quantiles
+from parameters computed outside the model, see \code{\link{gev_quantile}}.}
 
 \item{index}{A matrix containing spatial row and column coordinate index maps
 used to reconstruct missing grid layouts. Defaults to \code{object$index}.}
@@ -100,13 +102,20 @@ Defaults to \code{FALSE}.}
 \code{\link[stats]{predict}}.}
 }
 \value{
-If \code{se.fit = FALSE}, the function returns a \code{list} or \code{array} of
-point predictions. If \code{se.fit = TRUE}, it returns a nested \code{list} containing:
+If \code{simplify2array = FALSE} (the default), an object of class
+\code{"predict.evgmrf"}, which has methods \code{print}, \code{plot},
+\code{as.data.frame}, \code{as.array}, \code{as.matrix}, \code{confint},
+\code{\link{estimates}} and \code{\link{se}}; see \code{\link{evgmrf-classes}}.
+If \code{se.fit = FALSE}, it is a \code{list} of matrices of point predictions
+(one per parameter, or per quantile if \code{prob} is supplied). If
+\code{se.fit = TRUE}, it is a \code{list} containing:
 \itemize{
 \item \code{fitted}: The point predictions or quantiles mapped to the grid layout.
 \item \code{se}: The associated standard errors matched element-for-element to the
 shapes inside \code{fitted}.
 }
+These can be accessed as before, e.g. with \code{$fitted}. If
+\code{simplify2array = TRUE}, a plain \code{array} is returned.
 }
 \description{
 Obtains predicted values, extreme value quantiles, and associated standard
@@ -133,6 +142,8 @@ link_preds <- predict(m_gev, type = "link")
 
 # Calculate point estimates and standard errors for the 95th percentile
 q_preds <- predict(m_gev, prob = 0.95, se.fit = TRUE, se.method = "direct")
+estimates(q_preds)
+head(as.data.frame(q_preds))
 }
 
 }
@@ -141,5 +152,6 @@ Youngman, B. D. (2022). evgam: An R Package for Generalized Additive Extreme
 Value Models. Journal of Statistical Software. \doi{10.18637/jss.v103.i03}
 }
 \seealso{
-\code{\link{evgmrf}}, \code{\link{simulate.evgmrf}}, \code{\link{family.evgmrf}}
+\code{\link{evgmrf}}, \code{\link{gev_quantile}}, \code{\link{simulate.evgmrf}}, \code{\link{family.evgmrf}},
+\code{\link{evgmrf-classes}}
 }

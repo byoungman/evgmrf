@@ -18,8 +18,9 @@
       hyper$rho <- .9
     }
   }
-  if (length(order) > 1 && any(order > 1))
-    hyper$nu <- .5^(order[order > 1] - 1)
+  ## starting weights of the orders above the lowest, relative to the lowest
+  if (length(order) > 1)
+    hyper$nu <- .5^(order[-1] - order[1])
   if (!missing(val))
     hyper$kappa <- val
   hyper
@@ -76,10 +77,11 @@
   exp(mean(log(d_constr)))
 }
 
-.makeQ_data <- function(nx, ny, model, order, n_null, W = NULL, bymfns, hyper) {
+.makeQ_data <- function(nx, ny, model, order, n_null, W = NULL, bymfns, hyper, trace) {
   if (is.null(W)) {
     n <- nx * ny
     given_W <- FALSE
+    wsum <- NULL
   } else {
     n <- try(nrow(W), silent = TRUE)
     n <- nrow(W)
@@ -92,6 +94,14 @@
       stop('W must be symmetric')
     if (!all(Matrix::diag(W) == 0))
       stop('All diagonal elements of W must be zero.')
+    wsum <- Matrix::rowSums(W)
+    if (trace >= 0) {
+      if (any(wsum == 0))
+        message('Note: some rows of W contain entirely zeros.')
+    }
+    ## store W in general (not symmetric) form: the C++ code, e.g. the Cholesky
+    ## factorization in .ldchol(), needs class "dgCMatrix"
+    W <- methods::as(W, "generalMatrix")
   }
   n_pars <- length(n_null)
   id <- seq_along(n_null)
@@ -118,16 +128,9 @@
   for (i in seq_along(hyper)) {
     if (is.null(hyper[[i]]$kappa))
       hyper[[i]]$kappa <- -1
-    if (length(order[[i]]) > 1) {
-      if (is.null(hyper[[i]]$nu)) {
-        nu <- numeric(0)
-        if (2 %in% order[[i]])
-          nu <- c(nu, -1)
-        if (3 %in% order[[i]])
-          nu <- c(nu, -1)
-        hyper[[i]]$nu <- nu
-      }
-    }
+    ## one weight for each order above the lowest, whose weight is one
+    if (length(order[[i]]) > 1 && is.null(hyper[[i]]$nu))
+      hyper[[i]]$nu <- rep(-1, length(order[[i]]) - 1)
     if (mods[[i]] %in% c('car', 'bym2')) {
       if (is.null(hyper[[i]]$rho))
         hyper[[i]]$rho <- -1
@@ -161,20 +164,26 @@
     }
   }
   target <- target[reps > 0]
+  ## log scaling factor for each parameter with a BYM2 or BYM3 structure, from the
+  ## structure matrix of its (lowest) order; zero for other parameters
   need2scale <- mods %in% c('bym2', 'bym3')
-  lsQs <- numeric(length(order))
+  lsQs <- numeric(length(mods))
   if (any(need2scale)) {
     order2scale <- sapply(ords[need2scale], min)
     A2calculate <- unique(order2scale)
-    A_null <- lapply(A2calculate, .null_basis_Qn, nx = nx, ny = ny)
-    sinv <- numeric(3)
-    sinv[A2calculate] <- sapply(seq_along(A2calculate), function(i) .sparseinv_sQ(Ql[[i]], Matrix::t(A_null[[i]])))
-    lsQs[order2scale] <- log(sinv[order2scale])
+    sinv <- sapply(A2calculate, function(o) {
+      if (given_W)                         # D - W, as in .makeQ(); null space: constants
+        .sparseinv_sQ(methods::as(Matrix::Diagonal(x = pmax(wsum, 1)) - W, "generalMatrix"),
+                      matrix(1, 1, n))
+      else
+        .sparseinv_sQ(Ql[[o]], Matrix::t(.null_basis_Qn(nx, ny, o)))
+    })
+    lsQs[need2scale] <- log(sinv[match(order2scale, A2calculate)])
   }
-  list(n = n, n_null = n_null, W = W,
+  list(n = n, n_null = n_null, W = W, wsum = wsum,
        ord = ords, mod = mods, nu = nus, spl = NULL, np = length(id), 
        target = target, Ql = Ql, nx = nx, ny = ny, hyper = hyper,
-       hyper_swap = hyper_swap, lsQs = lsQs)
+       hyper_swap = hyper_swap, lsQs = lsQs, cache = new.env())
 }
 
 .hyper2pars <- function(hyper, swap) {
@@ -184,10 +193,10 @@
       ind1 <- swap[i, 1]
       ind2 <- rownames(swap)[i]
       out[i] <- unlist(hyper[[ind1]])[ind2]
-      if (ind2 %in% c('kappa', 'epsilon')) {
-        out[i] <- log(out[i])
+      if (ind2 %in% c('kappa', 'epsilon') || substr(ind2, 1, 2) == 'nu') {
+        out[i] <- log(out[i])                  # nu: positive weights, log scale
       } else {
-        if (substr(ind2, 1, 5) %in% c('rho', 'nu'))
+        if (substr(ind2, 1, 3) == 'rho')
           out[i] <- qnorm(out[i])
       }
     }
@@ -206,7 +215,12 @@
     for (j in 1:length(temp)) {
       if (names(temp)[j] %in% c('kappa', 'epsilon'))
         temp[[j]] <- exp(temp[[j]])
-      if (names(temp)[j] %in% c('rho', 'nu')) {
+      if (names(temp)[j] == 'nu') {
+        orig <- temp[[j]]
+        temp[[j]] <- exp(orig)
+        attr(temp[[j]], 'original') <- orig
+      }
+      if (names(temp)[j] == 'rho') {
         orig <- temp[[j]]
         temp[[j]] <- pnorm(orig)
         attr(temp[[j]], 'original') <- orig
@@ -233,31 +247,45 @@
   Q
 }
 
-.makeQ_any <- function(pars, Qd, model, order, lsQ, n_null, R, phi.tol = 1e-6) {
+.makeQ_any <- function(pars, Qd, model, order, lsQ, n_null, R, phi.tol = 1e-6,
+                       icar.eps = 1e-9) {
+  ## icar.eps: ridge that makes the intrinsic (ICAR, and the spatial part of BYM2
+  ## and BYM3) structure matrices numerically proper. Their log-determinants are
+  ## pseudo-determinants, which ignore it, so it must be small enough not to
+  ## penalize the fields: the LAML is then the same to about 0.1 for any value from
+  ## 1e-9 down to 1e-11. phi.tol only bounds the CAR and BYM2 rho parameters.
   logdet <- 0
-  nu <- c(1, NA, NA)
+  nu <- 1
   if (!is.na(model)) {
+    if (!(model %in% .models))
+      stop(paste0("Unknown model '", model, "'. Must be one of: ",
+                  paste(.models, collapse = ', '), " or NA."), call. = FALSE)
     kappa <- pars$kappa
     lkappa <- log(kappa)
     if (model == 'car') {
-      phi.tol <- phi.tol + (1 - phi.tol) * pars$rho
       Q_rank <- Qd$n
     } else {
-      Q_rank <- Qd$n - max(order)
+      Q_rank <- Qd$n - .gmrf_nullity(Qd, order)
     }
-    rho <- 1 - phi.tol
-    if (any(order > 1) && length(order) > 1) {
-      nu[order[order > 1]] <- pars$nu
-    }
+    rho <- 1 - icar.eps
+    ## weights by position in order, as in .makeQ(): the lowest order has weight one
+    if (length(order) > 1)
+      nu <- c(1, pars$nu)
     Q <- .makeQ(Qd, rho, nu, order)
-    if (model %in% c('icar', 'car'))
+    if (model == 'icar')
       Q <- Q + Matrix::Diagonal(n = Qd$n, x = 1 - rho)
     if (model == 'icar') {
-      logdet <- Q_rank * lkappa
+      ## log of the product of the nonzero eigenvalues of kappa * Q
+      logdet <- Q_rank * lkappa + .pdet(Qd, nu, order, Qd$n - Q_rank)
     } 
     if (model == 'car') {
-      logdet <- .ldchol(Q)
-      logdet <- logdet + Q_rank * lkappa
+      ## Leroux et al. (2000): Omega = kappa * (rho * Q + (1 - rho) * I), so that
+      ## rho = 1 is the ICAR model and rho = 0 independent Gaussian noise;
+      ## rho is kept within (phi.tol, 1 - phi.tol)
+      rho_car <- phi.tol + (1 - 2 * phi.tol) * pars$rho
+      Q <- rho_car * .makeQ(Qd, 1, nu, order) +
+        Matrix::Diagonal(n = Qd$n, x = 1 - rho_car)
+      logdet <- .ldchol(Q) + Q_rank * lkappa
     }
     if (model == 'random') {
       logdet <- Qd$n * lkappa
@@ -272,13 +300,16 @@
       rho <- phi.tol + (1 - phi.tol) * pars$rho
       lrho <- log(rho)
       l1mrho <- log(1 - rho)
-      logdet <- Q_rank * (lkappa - lrho + lsQ) + Qd$n * (lkappa - l1mrho)
-      Q <- Q * exp(-lrho)
+      ## the spatial block is scaled, by exp(lsQ), so that the geometric mean
+      ## of its marginal variances is one (Sorbye and Rue, 2014; Riebler et al., 2016)
+      logdet <- Q_rank * (lkappa - lrho + lsQ) + Qd$n * (lkappa - l1mrho) +
+        .pdet(Qd, nu, order, Qd$n - Q_rank)
+      Q <- Q * exp(-lrho + lsQ)
       Q <- list(Q, Matrix::Diagonal(n = Qd$n, x = exp(lkappa - l1mrho)))
       Q <- Matrix::bdiag(Q)
     }
     if (model == 'bym3') {
-      logdet <- Q_rank * lkappa
+      logdet <- Q_rank * lkappa + .pdet(Qd, nu, order, Qd$n - Q_rank)
       Q <- list(Q, Matrix::Diagonal(n = Qd$n, x = 0))
       Q <- Matrix::bdiag(Q)
     }
@@ -313,9 +344,9 @@
 }
 
 .make_D3 <- function(n) {
-  i <- rep(1:(n - 3), each = 4)
+  i <- rep(1:(n - 3), times = 4)
   j <- c(1:(n - 3), 2:(n - 2), 3:(n - 1), 4:n)
-  x <- rep(c(1, -3, 3, -1), n - 3)
+  x <- rep(c(-1, 3, -3, 1), each = n - 3)
   Matrix::sparseMatrix(i = i, j = j, x = x, dims = c(n - 3, n))
 }
 
@@ -337,9 +368,20 @@
   as(Qx + Qy, "generalMatrix")
 }
 
+## Dimension of the null space of an intrinsic structure matrix. On a grid, the
+## form of order q penalizes qth differences in each direction, so its null space
+## is spanned by x^a y^b for a, b < q, of dimension q^2; for an additive
+## combination of orders it is that of the lowest order. With a neighborhood
+## matrix W, it is one, assuming a connected graph.
+.gmrf_nullity <- function(Qd, order) {
+  if (!is.null(Qd$W))
+    return(1)
+  min(order)^2
+}
+
 .makeQ <- function(Qd, rho, nu, order) {
   if (!is.null(Qd$W)) {
-    D <- Matrix::Diagonal(x = pmax(Matrix::rowSums(Qd$W), 1))
+    D <- Matrix::Diagonal(x = pmax(Qd$wsum, 1))
     Q <- D - rho * Qd$W
   } else {
     Q <- 0 * Qd$Ql[[1]]
@@ -347,4 +389,18 @@
       Q <- Q + nu[i] * Qd$Ql[[order[i]]]
   }
   return(Q)
+}
+## log of the product of the nonzero eigenvalues of the structure matrix Q (as
+## for kappa = 1): the log-determinant of Q + eps I, less nullity * log(eps).
+## It doesn't depend on kappa or rho, so is cached in Qd, for each order and nu
+.pdet <- function(Qd, nu, order, nullity, eps = 1e-8) {
+  key <- paste(c(order, signif(nu[!is.na(nu)], 12), nullity), collapse = "_")
+  cache <- Qd$cache
+  if (!is.null(cache) && exists(key, envir = cache, inherits = FALSE))
+    return(get(key, envir = cache, inherits = FALSE))
+  Q0 <- .makeQ(Qd, 1, nu, order)
+  val <- .ldchol(Q0 + Matrix::Diagonal(n = Qd$n, x = eps)) - nullity * log(eps)
+  if (!is.null(cache))
+    assign(key, val, envir = cache)
+  val
 }

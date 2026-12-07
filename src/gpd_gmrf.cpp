@@ -3,13 +3,145 @@
 // [[Rcpp::plugins(openmp)]]
 
 #include <RcppArmadillo.h>
-#include <Rcpp.h>
+#include <array>
+#include <cmath>
 
 #ifdef _OPENMP
 #include <omp.h>
 #endif
 
-const double xieps = 0.0001;
+namespace {
+
+struct ShapeScale {
+  double log_scale;
+  double scale;
+  double shape_exp;
+  double shape_denom;
+  double shape_link;
+  double shape;
+  double inverse_shape;
+  double exponent_plus_one;
+
+  ShapeScale(double log_scale, double transformed_shape)
+    : log_scale(log_scale), scale(std::exp(log_scale)),
+      shape_exp(std::exp(-transformed_shape)), shape_denom(1.0 + shape_exp),
+      shape_link(1.5 / shape_denom), shape(shape_link - 1.0),
+      inverse_shape(1.0 / shape), exponent_plus_one(1.0 + inverse_shape) {}
+};
+
+struct ShapeDerivatives : ShapeScale {
+  double shape_squared;
+  double denom_squared;
+  double shape_times_denom;
+  double rank_curvature;
+  double rank_curvature_term;
+
+  ShapeDerivatives(double log_scale, double transformed_shape)
+    : ShapeScale(log_scale, transformed_shape),
+      shape_squared(shape * shape),
+      denom_squared(shape_denom * shape_denom),
+      shape_times_denom(shape * shape_denom),
+      rank_curvature((4.5 / shape_times_denom - 3.0) * shape_exp / shape_denom + 1.5),
+      rank_curvature_term(2.25 * (shape_exp / (denom_squared * shape_squared))) {}
+};
+
+constexpr double invalid_objective = 1e20;
+
+#ifdef _OPENMP
+int likelihood_threads(int threads) {
+  return threads > 0 ? threads : omp_get_max_threads();
+}
+#endif
+
+bool add_site_objective(const ShapeScale& terms, const arma::vec& y,
+                        const arma::vec& w, double& nllh) {
+  for (arma::uword obs = 0; obs < y.n_elem; ++obs) {
+    if (!std::isfinite(y[obs])) continue;
+    const double offset = terms.shape * y[obs] / terms.scale;
+    if (offset <= -1.0) return false;
+    nllh += w[obs] * (terms.log_scale + terms.exponent_plus_one * std::log1p(offset));
+  }
+  return true;
+}
+
+std::array<double, 5> observation_derivatives(
+    double y, double weight, double shape_y, double offset, const ShapeDerivatives& terms) {
+  const double support = 1.0 + offset;
+  const double support_scale = support * terms.scale;
+  const double y_weight = y * terms.exponent_plus_one;
+  const double shape_weight = y_weight * terms.shape;
+  const double log_support = std::log1p(offset);
+  std::array<double, 5> out;
+  out[0] = weight * (1.0 - shape_weight / support_scale);
+  out[1] = weight * ((1.5 * (y_weight / support_scale) -
+                      1.5 * (log_support / terms.shape_squared)) *
+                     terms.shape_exp / terms.denom_squared);
+  const double support_denom_scale = terms.denom_squared * support * terms.scale;
+  const double shape_fraction = shape_y / support_scale;
+  const double rank_shape =
+    (2.25 * (y / (terms.shape_denom * support * terms.scale)) - 3.0) *
+    terms.shape_exp / terms.shape_denom + 1.5;
+  out[2] = weight * (-(shape_weight * (shape_fraction - 1.0) / support_scale));
+  out[3] = weight *
+    (-(y * (terms.exponent_plus_one * (1.5 - 1.5 * shape_fraction) - 1.5 / terms.shape) *
+       terms.shape_exp / support_denom_scale));
+  out[4] = weight *
+    (-(((2.25 * (y * terms.shape_exp / support_denom_scale) -
+         terms.rank_curvature * log_support) / terms.shape_squared +
+        y * (rank_shape * terms.exponent_plus_one + terms.rank_curvature_term) / support_scale) *
+       terms.shape_exp / terms.denom_squared));
+  return out;
+}
+
+arma::mat derivatives(const arma::mat& pars, const arma::field<arma::vec>& yc,
+                      const arma::field<arma::vec>& wc, int threads, bool check_support) {
+  const arma::uword sites = yc.n_rows;
+  arma::mat out(sites, 5, arma::fill::none);
+  int invalid = 0;
+#ifdef _OPENMP
+  const int team_size = likelihood_threads(threads);
+#pragma omp parallel for if(team_size > 1) num_threads(team_size) schedule(static) reduction(|:invalid)
+#endif
+  for (arma::uword site = 0; site < sites; ++site) {
+    const ShapeDerivatives terms(pars(0, site), pars(1, site));
+    const arma::vec& y = yc(site);
+    const arma::vec& w = wc(site);
+    std::array<double, 5> total{};
+    for (arma::uword obs = 0; obs < y.n_elem; ++obs) {
+      if (!std::isfinite(y[obs])) continue;
+      const double shape_y = y[obs] * terms.shape;
+      const double offset = shape_y / terms.scale;
+      if (check_support && offset <= -1.0) {
+        invalid = 1;
+        break;
+      }
+      const auto values = observation_derivatives(y[obs], w[obs], shape_y, offset, terms);
+      for (arma::uword col = 0; col < total.size(); ++col) total[col] += values[col];
+    }
+    for (arma::uword col = 0; col < total.size(); ++col) out(site, col) = total[col];
+  }
+  if (invalid) out.zeros();
+  return out;
+}
+
+double parallel_objective(const arma::mat& pars, const arma::field<arma::vec>& yc,
+                          const arma::field<arma::vec>& wc, int threads) {
+  double nllh = 0.0;
+  int invalid = 0;
+#ifdef _OPENMP
+  const int team_size = likelihood_threads(threads);
+#pragma omp parallel for if(team_size > 1) num_threads(team_size) schedule(static) reduction(+:nllh) reduction(|:invalid)
+#endif
+  for (arma::uword site = 0; site < yc.n_rows; ++site) {
+    double site_nllh = 0.0;
+    if (!add_site_objective(ShapeScale(pars(0, site), pars(1, site)),
+                            yc(site), wc(site), site_nllh)) invalid = 1;
+    nllh += site_nllh;
+  }
+  return invalid ? invalid_objective : nllh;
+}
+
+} // namespace
 
 // [[Rcpp::export(.tgpdgmrfld0)]]
 double tgpdgmrfld0(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::vec> wc)
@@ -19,7 +151,7 @@ int n = yc.n_rows; // number of locations
 int m;
 
 double y, w, lpsi, txi, xi;
-double ee1, ee2;
+double ee1;
 double nllh = 0.0;
 
 arma::vec yv, wv;
@@ -29,6 +161,9 @@ for (int j=0; j < n; j++) {
   lpsi = pars(0, j);
   txi = pars(1, j);
   xi = 1.5 / (1.0 + exp(-txi)) - 1.0;
+  const double scale = exp(lpsi);
+  const double inverse_shape = 1.0 / xi;
+  const double log_coefficient = inverse_shape + 1.0;
   
   m = yc(j).size(); // number of obs
   yv = yc(j);
@@ -41,7 +176,7 @@ for (int j=0; j < n; j++) {
     
     if(std::isfinite(y)) {
       
-      ee1 = xi * y / exp(lpsi);
+      ee1 = xi * y / scale;
       
       if (ee1 <= -1.0) {
         
@@ -50,8 +185,7 @@ for (int j=0; j < n; j++) {
         
       } else {
       
-        ee2 = 1.0 / xi;
-        nllh += w * (lpsi + (ee2 + 1.0) * log1p(ee1));
+        nllh += w * (lpsi + log_coefficient * log1p(ee1));
         
       }
       
@@ -77,8 +211,8 @@ arma::mat tgpdgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
   
   arma::mat out = arma::mat(n, 5, arma::fill::zeros);
   
-  double ee2, ee3, ee5, ee6, ee7, ee8, ee9;
-  double ee10, ee11, ee12, ee13, ee14, ee16, ee17, ee18, ee19;
+  double ee7, ee8, ee9;
+  double ee10, ee14, ee16, ee17, ee18, ee19;
   
   arma::vec yv, wv;
   
@@ -86,6 +220,13 @@ arma::mat tgpdgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
     
     pars1 = pars(0, j);
     pars2 = pars(1, j);
+    const double ee2 = exp(-pars2);
+    const double ee3 = 1 + ee2;
+    const double ee5 = 1.5/ee3 - 1;
+    const double ee6 = exp(pars1);
+    const double ee11 = R_pow(ee3, 2);
+    const double ee12 = 1 + 1/ee5;
+    const double ee13 = R_pow(ee5, 2);
     
     m = yc(j).size(); // number of obs
     yv = yc(j);
@@ -98,17 +239,10 @@ arma::mat tgpdgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
       
       if(std::isfinite(y)) {
       
-      ee2 = exp(-pars2);
-        ee3 = 1 + ee2;
-        ee5 = 1.5/ee3 - 1;
-        ee6 = exp(pars1);
         ee7 = y * ee5;
         ee8 = ee7/ee6;
         ee9 = 1 + ee8;
         ee10 = ee9 * ee6;
-        ee11 = R_pow(ee3, 2);
-        ee12 = 1 + 1/ee5;
-        ee13 = R_pow(ee5, 2);
         ee14 = y * ee12;
         ee16 = ee11 * ee9 * ee6;
         ee17 = log1p(ee8);
@@ -149,8 +283,8 @@ arma::mat tgpdgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
   arma::cube g = arma::cube(n, m, 2, arma::fill::zeros);
 
   
-  double ee2, ee3, ee5, ee6, ee7, ee8, ee9;
-  double ee10, ee11, ee12, ee13, ee14, ee16, ee17, ee18, ee19;
+  double ee7, ee8, ee9;
+  double ee10, ee14, ee16, ee17, ee18, ee19;
   
   arma::vec yv, wv;
   
@@ -158,6 +292,13 @@ arma::mat tgpdgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
     
     pars1 = pars(0, j);
     pars2 = pars(1, j);
+    const double ee2 = exp(-pars2);
+    const double ee3 = 1 + ee2;
+    const double ee5 = 1.5/ee3 - 1;
+    const double ee6 = exp(pars1);
+    const double ee11 = R_pow(ee3, 2);
+    const double ee12 = 1 + 1/ee5;
+    const double ee13 = R_pow(ee5, 2);
     
     m = yc(j).size(); // number of obs
     yv = yc(j);
@@ -170,17 +311,10 @@ arma::mat tgpdgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
       
       if(std::isfinite(y)) {
       
-      ee2 = exp(-pars2);
-        ee3 = 1 + ee2;
-        ee5 = 1.5/ee3 - 1;
-        ee6 = exp(pars1);
         ee7 = y * ee5;
         ee8 = ee7/ee6;
         ee9 = 1 + ee8;
         ee10 = ee9 * ee6;
-        ee11 = R_pow(ee3, 2);
-        ee12 = 1 + 1/ee5;
-        ee13 = R_pow(ee5, 2);
         ee14 = y * ee12;
         ee16 = ee11 * ee9 * ee6;
         ee17 = log1p(ee8);
@@ -219,537 +353,31 @@ arma::mat tgpdgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
 }
 
 // [[Rcpp::export(.tgpdgmrfld0_omp)]]
-double tgpdgmrfld0_omp(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::vec> wc, int threads = 0)
-{
-  
-int n = yc.n_rows; // number of locations
-  
-// Set up OpenMP threads
-#ifdef _OPENMP
-  if (threads == 0) {
-    threads = omp_get_max_threads();
-  }
-  omp_set_num_threads(threads);
-#endif
-  
-// Vector to store local results from each thread
-std::vector<double> partial_nllh(threads, 0.0);
-double nllh = 0.0;
-bool invalid = false;
-  
-#pragma omp parallel shared(invalid)
-{
-  int thread_id = 0;
-#ifdef _OPENMP
-  thread_id = omp_get_thread_num();
-#endif
-  
-  double local_nllh = 0.0;
-  int m;
-  double y, w, lpsi, txi, xi;
-  double ee1, ee2;
-
-  arma::vec yv, wv;
-  
-#pragma omp for schedule(static) ordered
-  for (int j=0; j < n; j++) {
-    
-#pragma omp ordered
-{
-    
-  if (!invalid) {
-      
-    lpsi = pars(0, j);
-    txi = pars(1, j);
-    xi = 1.5 / (1.0 + exp(-txi)) - 1.0;
-    
-    m = yc(j).size(); // number of obs
-    yv = yc(j);
-    wv = wc(j);
-    
-    for (int k=0; k < m; k++) {
-      
-      y = yv(k);
-      w = wv(k);
-      
-      if(std::isfinite(y)) {
-        
-        ee1 = xi * y / exp(lpsi);
-        
-        if (ee1 <= -1.0) {
-          
-          invalid = true;
-          break;
-          
-        } else {
-          
-          ee2 = 1.0 / xi;
-          local_nllh += w * (lpsi + (ee2 + 1.0) * log1p(ee1));
-          
-        }
-        
-      }
-      
-    }
-    
-}
-  
-}}
-  
-  partial_nllh[thread_id] = local_nllh;
-    
-  }
-  
-  // Check if we encountered an invalid situation
-  if (invalid) {
-    return 1e20;
-  }
-  
-  // Sum up results from all threads
-  for (int t = 0; t < threads; t++) {
-    nllh += partial_nllh[t];
-  }
-  
-  return nllh;
-  
+double tgpdgmrfld0_omp(arma::mat pars, arma::field<arma::vec> yc,
+                      arma::field<arma::vec> wc, int threads = 0) {
+  return parallel_objective(pars, yc, wc, threads);
 }
 
 // [[Rcpp::export(.tgpdgmrfld0_omp2)]]
-double tgpdgmrfld0_omp2(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::vec> wc, int threads)
-{
-  
-  int n = yc.n_rows; // number of locations
-  int m;
-  
-  double y, w, lpsi, txi, xi;
-  double ee1, ee2;
-  arma::vec nllh = arma::vec(n, arma::fill::zeros);
-  
-  arma::vec yv, wv;
-
-  // Set up OpenMP threads
-#ifdef _OPENMP
-  if (threads == 0) {
-    threads = omp_get_max_threads();
-  }
-  omp_set_num_threads(threads);
-#endif
-
-#pragma omp parallel for private(m, y, w, lpsi, txi, xi, ee1, ee2, yv, wv) shared(nllh, pars, yc, wc, n)
-  for (int j=0; j < n; j++) {
-    
-    lpsi = pars(0, j);
-    txi = pars(1, j);
-    xi = 1.5 / (1.0 + exp(-txi)) - 1.0;
-    
-    m = yc(j).size(); // number of obs
-    yv = yc(j);
-    wv = wc(j);
-    
-    for (int k=0; k < m; k++) {
-      
-      y = yv(k);
-      w = wv(k);
-      
-      if(std::isfinite(y)) {
-        
-        ee1 = xi * y / exp(lpsi);
-        
-        if (ee1 <= -1.0) {
-          
-          nllh = 1e20;
-          break;
-          
-        } else {
-          
-          ee2 = 1.0 / xi;
-          nllh(j) += w * (lpsi + (ee2 + 1.0) * log1p(ee1));
-          
-        }
-        
-      }
-      
-    } 
-    
-  }
-  
-  double out = arma::accu(nllh);
-  
-  return out;
-  
+double tgpdgmrfld0_omp2(arma::mat pars, arma::field<arma::vec> yc,
+                       arma::field<arma::vec> wc, int threads) {
+  return parallel_objective(pars, yc, wc, threads);
 }
 
 // [[Rcpp::export(.tgpdgmrfld12_omp2)]]
-arma::mat tgpdgmrfld12_omp2(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::vec> wc, int threads)
-{
-  
-  int n = yc.n_rows; // number of locations
-  int m;
-  
-  double y, w, pars1, pars2;
-  
-  arma::mat out = arma::mat(n, 5, arma::fill::zeros);
-  
-  double ee2, ee3, ee5, ee6, ee7, ee8, ee9;
-  double ee10, ee11, ee12, ee13, ee14, ee16, ee17, ee18, ee19;
-  
-  arma::vec yv, wv;
-  
-  // Set up OpenMP threads
-#ifdef _OPENMP
-  if (threads == 0) {
-    threads = omp_get_max_threads();
-  }
-  omp_set_num_threads(threads);
-#endif
-  
-#pragma omp parallel for private(m, y, w, pars1, pars2, ee2, ee3, yv, wv) shared(pars, yc, wc, n)
-  for (int j=0; j < n; j++) {
-    
-    pars1 = pars(0, j);
-    pars2 = pars(1, j);
-    
-    m = yc(j).size(); // number of obs
-    yv = yc(j);
-    wv = wc(j);
-    
-    for (int k=0; k < m; k++) {
-      
-      y = yv(k);
-      w = wv(k);
-      
-      if(std::isfinite(y)) {
-        
-        ee2 = exp(-pars2);
-        ee3 = 1 + ee2;
-        ee5 = 1.5/ee3 - 1;
-        ee6 = exp(pars1);
-        ee7 = y * ee5;
-        ee8 = ee7/ee6;
-        ee9 = 1 + ee8;
-        ee10 = ee9 * ee6;
-        ee11 = R_pow(ee3, 2);
-        ee12 = 1 + 1/ee5;
-        ee13 = R_pow(ee5, 2);
-        ee14 = y * ee12;
-        ee16 = ee11 * ee9 * ee6;
-        ee17 = log1p(ee8);
-        ee18 = ee14 * ee5;
-        ee19 = ee7/ee10;
-        
-        out(j, 0) += w * (1 - ee18/ee10);
-        out(j, 1) += w * ((1.5 * (ee14/ee10) - 1.5 * (ee17/ee13)) * ee2/
-          ee11);
-        out(j, 2) += w * (-(ee18 * (ee19 - 1)/ee10));
-        out(j, 3) += w * (-(y * (ee12 * (1.5 - 1.5 * ee19) - 1.5/ee5) * ee2/
-          ee16));
-        out(j, 4) += w * (-(((2.25 * (y * ee2/ee16) - ((4.5/(ee3 * ee5) -
-          3) * ee2/ee3 + 1.5) * ee17)/ee13 + y * (((2.25 * (y/(ee3 *
-          ee9 * ee6)) - 3) * ee2/ee3 + 1.5) * ee12 + 2.25 * (ee2/(ee11 *
-          ee13)))/ee10) * ee2/ee11));
-        
-      }
-      
-    }
-    
-  }
-  
-  return out;
-  
+arma::mat tgpdgmrfld12_omp2(arma::mat pars, arma::field<arma::vec> yc,
+                           arma::field<arma::vec> wc, int threads) {
+  return derivatives(pars, yc, wc, threads, false);
 }
-
 
 // [[Rcpp::export(.tgpdgmrfld0_omp3)]]
-double tgpdgmrfld0_omp3(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::vec> wc, int threads)
-{
-  
-  int n = yc.n_rows; // number of locations
-  // int m;
-  // 
-  // double y, w, lpsi, txi, xi;
-  // double ee1, ee2;
-  arma::vec nllh = arma::vec(n, arma::fill::zeros);
-  
-  arma::vec yv, wv;
-  
-  // Set up OpenMP threads
-#ifdef _OPENMP
-  if (threads == 0) {
-    threads = omp_get_max_threads();
-  }
-  omp_set_num_threads(threads);
-#endif
-  
-#pragma omp parallel shared(nllh, pars, yc, wc, n)
-{
-  int m;
-  double y, w, lpsi, txi, xi, ee1, ee2;
-  arma::vec yv, wv;
-  
-#pragma omp for schedule(dynamic)
-  for (int j=0; j < n; j++) {
-    
-    lpsi = pars(0, j);
-    txi = pars(1, j);
-    xi = 1.5 / (1.0 + exp(-txi)) - 1.0;
-    
-    m = yc(j).size(); // number of obs
-    yv = yc(j);
-    wv = wc(j);
-    
-    for (int k=0; k < m; k++) {
-      
-      y = yv(k);
-      w = wv(k);
-      
-      if(std::isfinite(y)) {
-        
-        ee1 = xi * y / exp(lpsi);
-        
-        if (ee1 <= -1.0) {
-          
-          nllh = 1e20;
-          break;
-          
-        } else {
-          
-          ee2 = 1.0 / xi;
-          nllh(j) += w * (lpsi + (ee2 + 1.0) * log1p(ee1));
-          
-        }
-        
-      }
-      
-    } 
-    
-  }
-}
-  
-  double out = arma::accu(nllh);
-  
-  return out;
-  
+double tgpdgmrfld0_omp3(arma::mat pars, arma::field<arma::vec> yc,
+                       arma::field<arma::vec> wc, int threads) {
+  return parallel_objective(pars, yc, wc, threads);
 }
 
 // [[Rcpp::export(.tgpdgmrfld12_omp)]]
-arma::mat tgpdgmrfld12_omp(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::vec> wc, int threads = 0)
-{
-  
-  int n = yc.n_rows; // number of locations
-
-  // Set up OpenMP threads
-#ifdef _OPENMP
-  if (threads == 0) {
-    threads = omp_get_max_threads();
-  }
-  omp_set_num_threads(threads);
-#endif
-  
-  arma::mat out = arma::mat(n, 5, arma::fill::zeros);
-  
-  // Create thread-local matrices that will be combined later
-  std::vector<arma::mat> thread_outputs;
-  
-#ifdef _OPENMP
-  thread_outputs.resize(threads, arma::mat(n, 5, arma::fill::zeros));
-#else
-  thread_outputs.resize(1, arma::mat(n, 5, arma::fill::zeros));
-#endif
-  
-  // Add early termination flag for consistency
-  bool invalid = false;
-  
-#pragma omp parallel shared(invalid)
-{
-  int thread_id = 0;
-#ifdef _OPENMP
-  thread_id = omp_get_thread_num();
-#endif
-  
-  arma::mat& local_out = thread_outputs[thread_id];
-  int m;
-  double y, w, pars1, pars2;
-  
-  arma::mat out = arma::mat(n, 5, arma::fill::zeros);
-  
-  double ee2, ee3, ee5, ee6, ee7, ee8, ee9;
-  double ee10, ee11, ee12, ee13, ee14, ee16, ee17, ee18, ee19;
-  
-  arma::vec yv, wv;
-  
-#pragma omp for schedule(static) ordered
-  for (int j=0; j < n; j++) {
-    
-#pragma omp ordered
-{
-  // Only process if no invalid condition has been found yet
-  if (!invalid) {
-    
-    pars1 = pars(0, j);
-    pars2 = pars(1, j);
-    
-    m = yc(j).size(); // number of obs
-    yv = yc(j);
-    wv = wc(j);
-    
-    for (int k=0; k < m; k++) {
-      
-      y = yv(k);
-      w = wv(k);
-      
-      if(std::isfinite(y)) {
-        
-        ee2 = exp(-pars2);
-        ee3 = 1 + ee2;
-        ee5 = 1.5/ee3 - 1;
-        ee6 = exp(pars1);
-        ee7 = y * ee5;
-        ee8 = ee7/ee6;
-        
-        if (ee8 <= -1.0) {
-          invalid = true;
-          break; // Can break here since we're in ordered section
-        } else {
-        
-        ee9 = 1 + ee8;
-        ee10 = ee9 * ee6;
-        ee11 = R_pow(ee3, 2);
-        ee12 = 1 + 1/ee5;
-        ee13 = R_pow(ee5, 2);
-        ee14 = y * ee12;
-        ee16 = ee11 * ee9 * ee6;
-        ee17 = log1p(ee8);
-        ee18 = ee14 * ee5;
-        ee19 = ee7/ee10;
-        
-        local_out(j, 0) += w * (1 - ee18/ee10);
-        local_out(j, 1) += w * ((1.5 * (ee14/ee10) - 1.5 * (ee17/ee13)) * ee2/
-          ee11);
-        local_out(j, 2) += w * (-(ee18 * (ee19 - 1)/ee10));
-        local_out(j, 3) += w * (-(y * (ee12 * (1.5 - 1.5 * ee19) - 1.5/ee5) * ee2/
-          ee16));
-        local_out(j, 4) += w * (-(((2.25 * (y * ee2/ee16) - ((4.5/(ee3 * ee5) -
-          3) * ee2/ee3 + 1.5) * ee17)/ee13 + y * (((2.25 * (y/(ee3 *
-          ee9 * ee6)) - 3) * ee2/ee3 + 1.5) * ee12 + 2.25 * (ee2/(ee11 *
-          ee13)))/ee10) * ee2/ee11));
-        
-      }
-      
-    }
-    
-  }
-    
-  }}}}
-    
-    // If invalid condition was encountered, return zero matrix (or handle appropriately)
-    if (invalid) {
-      // You might want to return a special value or throw an error here
-      // For now, returning zero matrix to match the early termination behavior
-      return arma::mat(n, 5, arma::fill::zeros);
-    }
-    
-    // Combine results from all threads
-    for (size_t t = 0; t < thread_outputs.size(); t++) {
-      out += thread_outputs[t];
-    }
-    
-  
-  return out;
-  
+arma::mat tgpdgmrfld12_omp(arma::mat pars, arma::field<arma::vec> yc,
+                          arma::field<arma::vec> wc, int threads = 0) {
+  return derivatives(pars, yc, wc, threads, true);
 }
-
-// // [[Rcpp::export(.tgpdgmrfld0_omp)]]
-// double tgpdgmrfld0_omp(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::vec> wc, int threads = 0)
-// {
-//   int n = yc.n_rows; // number of locations
-//   double nllh = 0.0;
-//   
-// #ifdef _OPENMP
-//   if (threads == 0) {
-//     threads = omp_get_max_threads();
-//   }
-//   omp_set_num_threads(threads);
-// #endif
-//   
-// #pragma omp parallel for reduction(+:nllh)
-//   for (int j = 0; j < n; j++) {
-//     double lpsi = pars(0, j);
-//     double txi  = pars(1, j);
-//     double xi   = 1.5 / (1.0 + exp(-txi)) - 1.0;
-//     
-//     arma::vec yv = yc(j);
-//     arma::vec wv = wc(j);
-//     int m = yv.size();
-//     
-//     double ee1, ee2;
-//     double local_nllh = 0.0;
-//     
-//     for (int i = 0; i < m; i++) {
-//       double y = yv(i);
-//       if (std::isfinite(y)) {
-//       double w = wv(i);
-//       
-//       ee1 = 1.0 + xi * exp(lpsi) * y;
-//       if (ee1 <= 0.0) continue;
-//       ee2 = pow(ee1, -1.0 / xi);
-//       local_nllh += w * (lpsi + (1.0 + 1.0 / xi) * log(ee1) + ee2);
-//     }
-//     }
-//     
-//     nllh += local_nllh;
-//   }
-//   
-//   return nllh;
-// }
-// 
-// // [[Rcpp::export(.tgpdgmrfld12_omp)]]
-// arma::mat tgpdgmrfld12_omp(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::vec> wc, int threads = 0)
-// {
-//   int n = yc.n_rows; // number of locations
-//   arma::mat out = arma::zeros(2, n);
-//   
-// #ifdef _OPENMP
-//   if (threads == 0) {
-//     threads = omp_get_max_threads();
-//   }
-//   omp_set_num_threads(threads);
-// #endif
-//   
-// #pragma omp parallel for
-//   for (int j = 0; j < n; j++) {
-//     double lpsi = pars(0, j);
-//     double txi  = pars(1, j);
-//     double xi   = 1.5 / (1.0 + exp(-txi)) - 1.0;
-//     double dxi  = 1.5 * exp(-txi) / pow(1.0 + exp(-txi), 2.0);
-//     
-//     arma::vec yv = yc(j);
-//     arma::vec wv = wc(j);
-//     int m = yv.size();
-//     
-//     double ee1, ee2;
-//     double l1 = 0.0, l2 = 0.0;
-//     
-//     for (int i = 0; i < m; i++) {
-//       double y = yv(i);
-//       double w = wv(i);
-//       
-//       ee1 = 1.0 + xi * exp(lpsi) * y;
-//       if (ee1 <= 0.0) continue;
-//       ee2 = pow(ee1, -1.0 / xi);
-//       
-//       double dlpsi = w * (1.0 - (1.0 + 1.0 / xi) * (xi * exp(lpsi) * y / ee1) - exp(lpsi) * y * ee2);
-//       double dtxi = w * dxi * (
-//         ((1.0 + 1.0 / xi) * (exp(lpsi) * y / ee1) - (1.0 / xi / xi) * log(ee1)) + (exp(lpsi) * y / ee1) * ee2 * log(ee1)
-//       );
-//       
-//       l1 += dlpsi;
-//       l2 += dtxi;
-//     }
-//     
-//     out(0, j) = l1;
-//     out(1, j) = l2;
-//   }
-//   
-//   return out;
-// }
-// 

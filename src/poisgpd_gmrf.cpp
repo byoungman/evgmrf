@@ -132,6 +132,8 @@ double tppzgmrfld0(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::
     lpsi = pars(1, j);
     txi = pars(2, j);
     xi = 1.5 / (1.0 + exp(-txi)) - 1.0;
+    const double scale = exp(lpsi);
+    const double log_coefficient = 1 / xi + 1;
     
     m = yc(j).size(); // number of obs
     yv = yc(j);
@@ -144,14 +146,14 @@ double tppzgmrfld0(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::
       
       if (std::isfinite(y)) {
       
-        ee1 = xi * (y - mu) / exp(lpsi);
+        ee1 = xi * (y - mu) / scale;
       
         if (ee1 <= -1.0) {
           nllh = 1e20;
           break;
         } else {
         
-          nllh += w * (lpsi + (1 / xi + 1) * log1p(ee1));
+          nllh += w * (lpsi + log_coefficient * log1p(ee1));
         }
      
       }   
@@ -175,8 +177,8 @@ arma::mat tppzgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
   
   arma::mat out = arma::mat(n, 9, arma::fill::zeros);
   
-  double ee2, ee3, ee5, ee6, ee7, ee8, ee9;
-  double ee10, ee11, ee12, ee13, ee14, ee15, ee17, ee18, ee19;
+  double ee7, ee8, ee9;
+  double ee10, ee11, ee14, ee17, ee18;
   double ee20;
   
   arma::vec yv, wv;
@@ -186,6 +188,15 @@ arma::mat tppzgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
     mu = pars(0, j);
     lpsi = pars(1, j);
     txi = pars(2, j);
+    const double ee2 = exp(-txi);
+    const double ee3 = 1 + ee2;
+    const double ee5 = 1.5/ee3 - 1;
+    const double ee6 = exp(lpsi);
+    const double ee12 = 1 + 1/ee5;
+    const double ee13 = R_pow(ee3, 2);
+    const double ee15 = R_pow(ee5, 2);
+    const double ee19 = ee12 * ee5;
+    const double scale_squared = R_pow(ee6, 2);
     
     m = yc(j).size(); // number of obs
     yv = yc(j);
@@ -198,29 +209,21 @@ arma::mat tppzgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
       
       if (std::isfinite(y)) {
         
-        ee2 = exp(-txi);
-        ee3 = 1 + ee2;
-        ee5 = 1.5/ee3 - 1;
-        ee6 = exp(lpsi);
         ee7 = y - mu;
         ee8 = ee5 * ee7;
         ee9 = ee8/ee6;
         ee10 = ee9 + 1;
         ee11 = ee10 * ee6;
-        ee12 = 1 + 1/ee5;
-        ee13 = R_pow(ee3, 2);
         ee14 = ee8/ee11;
-        ee15 = R_pow(ee5, 2);
         ee17 = ee10 * ee13 * ee6;
         ee18 = (ee12 * (1.5 - 1.5 * ee14) - 1.5/ee5) * ee2;
-        ee19 = ee12 * ee5;
         ee20 = log1p(ee9);
         
         out(j, 0) += w * (-(ee19/ee11));
         out(j, 1) += w * (1 - ee19 * ee7/ee11);
         out(j, 2) += w * ((1.5 * (ee12 * ee7/ee11) - 1.5 * (ee20/ee15)) * ee2/ee13);
 
-        out(j, 3) += w * (-(ee12 * ee15/(R_pow(ee10, 2) * R_pow(ee6, 2))));
+        out(j, 3) += w * (-(ee12 * ee15/(R_pow(ee10, 2) * scale_squared)));
         out(j, 4) += w * ((1 - ee14) * ee12 * ee5/ee11);
         out(j, 5) += w * (-(ee18/ee17));
         out(j, 6) += w * (-((ee14 - 1) * ee12 * ee5 * ee7/ee11));

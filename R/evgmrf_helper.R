@@ -68,6 +68,7 @@
     nx <- grid$nx
     ny <- grid$ny
     index <- grid$index
+    n <- nx * ny
     here <- matrix(FALSE, nx, ny)
     here[index] <- TRUE
     here <- as.logical(here)
@@ -87,8 +88,18 @@
       zz[, here] <- z
       ww[, here] <- w
     }
+    ## downstream code expects one list element per grid cell, as for a full grid
+    fill_cells <- function(l) {
+      out <- rep(list(NA_real_ * l[[1]]), n)
+      out[here] <- l
+      out
+    }
+    zl <- fill_cells(zl)
+    wl <- fill_cells(wl)
     dz <- c(dim(zz)[-length(dim(zz))], nx, ny)
     z <- array(zz, dz)
+    ## the model is over every grid cell, so index is the full grid
+    index <- as.matrix(expand.grid(seq_len(nx), seq_len(ny)))
     here <- rowSums(matrix(apply(is.finite(z), -1, any), n)) > 0
     holes <- any(!here)
   }
@@ -166,7 +177,8 @@
 #'   object) and `inits` (an `n` by `np` matrix of initial values).
 #' @noRd
 .evgmrf_family <- function(family, zl, wl, n, here, args, gamma, bymfns,
-                           inits.method, u = NULL) {
+                           inits.method, u = NULL, init.newton.steps = 2L,
+                           init.control = evgmrf.control()) {
   known <- c('gpd', 'poisgpd', 'gev', 'rlarge', 'ald', 'pproc')
   if (!(family %in% known))
     stop(paste0("Unknown family '", family, "'. Must be one of: ",
@@ -174,11 +186,12 @@
   ld <- list(n = n, z = zl, w = wl, mult = 1, args = args, gamma = gamma)
   ld$bymfns <- bymfns
   inits_list <- list()
+  use_steps <- identical(inits.method, "steps")
 
   if (family == 'gpd') {
     lf <- .gpd_fns
     ld$np <- 2
-    inits_list$same <- .quick_tgpd(na.omit(unlist(zl)))
+    if (!use_steps) inits_list$same <- .quick_tgpd(na.omit(unlist(zl)))
     if (inits.method == 'different')
       inits_list$diff <- sapply(which(here), function(i) .quick_tgpd(zl[[i]]))
   }
@@ -188,21 +201,21 @@
     ld$np <- 3
     ld$u <- u
     ld$uw <- 0 * u + args$nper
-    inits_list$same <- .quick_tpp(na.omit(unlist(zl)), ld$m, min(ld$u, na.rm = TRUE), args$delta)
+    if (!use_steps) inits_list$same <- .quick_tpp(na.omit(unlist(zl)), ld$m, min(ld$u, na.rm = TRUE), args$delta)
     if (inits.method == 'different')
       inits_list$diff <- sapply(which(here), function(i) .quick_tpp(zl[[i]], ld$u[i], m = ld$m, delta = args$delta))
   }
   if (family == 'gev') {
     lf <- .gev_fns
     ld$np <- 3
-    inits_list$same <- .quick_tgev(na.omit(unlist(zl)), args$delta)
+    if (!use_steps) inits_list$same <- .quick_tgev(na.omit(unlist(zl)), args$delta)
     if (inits.method == 'different')
       inits_list$diff <- sapply(which(here), function(i) .quick_tgev_shrink(zl[[i]], delta = args$delta, pars0 = inits_list$same, mult = args$mult))
   }
   if (family == 'rlarge') {
     lf <- .rlarge_fns
     ld$np <- 3
-    inits_list$same <- .quick_tgev(na.omit(unlist(zl)), args$delta)
+    if (!use_steps) inits_list$same <- .quick_tgev(na.omit(unlist(zl)), args$delta)
     if (inits.method == 'different')
       inits_list$diff <- sapply(which(here), function(i) .quick_tgev_shrink(zl[[i]], delta = args$delta, pars0 = inits_list$same, mult = args$mult))
   }
@@ -211,7 +224,7 @@
     ld$np <- 2
     if (is.null(args$tau))
       stop("Must supply args$tau for family = 'ald'.")
-    inits_list$same <- .quick_ald(na.omit(unlist(zl)), args = args)
+    if (!use_steps) inits_list$same <- .quick_ald(na.omit(unlist(zl)), args = args)
     if (inits.method == 'different')
       inits_list$diff <- sapply(which(here), function(i) .quick_ald(zl[[i]], args = args))
   }
@@ -220,13 +233,17 @@
     ld$m <- ifelse(is.null(args$nper), 1, args$nper)
     ld$mult <- ld$m
     ld$np <- 1
-    inits_list$same <- .quick_pproc(na.omit(unlist(zl)))
-    inits_list$same <- inits_list$same - log(ld$m)
-    p0m <- .quick_pproc(unlist(zl))
+    if (!use_steps) inits_list$same <- .quick_pproc(na.omit(unlist(zl))) - log(ld$m)
     if (inits.method == 'different') {
       inits_list$diff <- sapply(which(here), function(i) .quick_pproc(zl[[i]]))
       inits_list$diff <- inits_list$diff - log(ld$m)
     }
+  }
+
+  if (use_steps) {
+    ld$np0 <- ld$np
+    inits <- .evgmrf_init_steps(family, ld, lf, here, init.newton.steps, init.control)
+    return(list(likdata = ld, likfns = lf, inits = inits))
   }
 
   if (inits.method == 'same')
@@ -490,6 +507,11 @@
     return(list(out = out, likdata = likdata))
   }
 
+  hp <- control$reml_hyperprior
+  if (!is.null(hp) && !(is.numeric(hp) && length(hp) == 2 && all(hp >= 1)))
+    stop("'reml_hyperprior' should be NULL or a numeric vector of length 2 with values of at least 1")
+  likdata$hyperprior <- hp
+
   if (jitter)
     lambda0 <- .evgmrf_jitter(lambda0, likdata, likfns, Qd)
 
@@ -519,6 +541,12 @@
                               trace = trace > 0, control = likdata$control$outer,
                               attr2pass = c('beta', 'betal'))
   } else {
+    likdata$control$outer$safe <- isTRUE(control$reml_safe)
+    bnd <- .hyper_bounds(rownames(Qd$hyper_swap), control)
+    if (!is.null(bnd)) {
+      likdata$control$outer$lower <- bnd$lower
+      likdata$control$outer$upper <- bnd$upper
+    }
     out <- .BFGS(lambda0, .reml0, .reml1, likdata = likdata,
                  likfns = likfns, Qd = Qd, makeQ = .mQ,
                  eps = control$reml_eps,
@@ -578,7 +606,7 @@
   out$init <- des$inits
   out$logLik <- list(unpenalized = -attr(out$objective, 'unpenalized'),
                      penalized = -attr(out$objective, 'penalized'),
-                     restricted = -as.numeric(out$objective))
+                     restricted = -(as.numeric(out$objective) - if (is.null(out$prior)) 0 else out$prior))
   out$nobs <- sum(!is.na(dat$z))
   out$par_type <- des$par_type
 
@@ -592,4 +620,16 @@
   out$supernodal <- likdata$control$super
   class(out) <- 'evgmrf'
   out
+}
+
+## Bounds on the hyper-parameters during the outer iterations: rho on the probit
+## scale within +/- reml_probit_max, and the order weights nu on the log scale
+## within +/- reml_lognu_max; others unbounded. NULL if nothing is bounded.
+.hyper_bounds <- function(nms, control) {
+  lim <- function(x) if (is.numeric(x) && length(x) == 1 && is.finite(x)) x else Inf
+  m <- ifelse(grepl("^rho", nms), lim(control$reml_probit_max),
+              ifelse(grepl("^nu", nms), lim(control$reml_lognu_max), Inf))
+  if (all(is.infinite(m)))
+    return(NULL)
+  list(lower = -m, upper = m)
 }

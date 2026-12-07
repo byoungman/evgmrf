@@ -2,7 +2,7 @@
 % Please edit documentation in R/technical.R
 \name{evgmrf.control}
 \alias{evgmrf.control}
-\title{Control parameters for evgmrf model optimization}
+\title{Control Parameters for evgmrf Model Optimization}
 \usage{
 evgmrf.control(
   eps = 0.005,
@@ -18,6 +18,10 @@ evgmrf.control(
   reml_fntol = 1e-06,
   reml_alpha0 = 1,
   reml_rho0 = 0.1,
+  reml_safe = TRUE,
+  reml_probit_max = 6,
+  reml_lognu_max = 10,
+  reml_hyperprior = NULL,
   line_search_mult = 1,
   inner_optim = "chol",
   phi.tol = 1e-05,
@@ -75,6 +79,33 @@ optimization process. Defaults to \code{1}.}
 \item{reml_rho0}{A scalar setting the multiplicative rate at which the line search
 multiplier is reduced for the REML optimization process. Defaults to \code{0.5}.}
 
+\item{reml_safe}{Logical; if \code{TRUE} (the default), the outer BFGS
+iterations keep a step that lowers the REML criterion even if it fails the
+curvature condition for updating the inverse Hessian approximation,
+skipping the update, and, instead of stopping with a large gradient, reset
+the approximation to a scaled identity and continue, up to five times.
+With \code{FALSE}, such steps are rejected.}
+
+\item{reml_probit_max}{A positive number: the probit-scale hyper-parameters
+(\code{rho}) are restricted to \eqn{[-m, m]} on the probit
+scale during the outer iterations, i.e. to \eqn{[\Phi(-m), \Phi(m)]}, with
+\eqn{m} this value. This stops them running off to a boundary, where the
+criterion is flat, and a parameter at a bound is treated as converged.
+Defaults to \code{6}; \code{Inf} removes the bounds.}
+
+\item{reml_lognu_max}{A positive number: the weights \code{nu} of the higher
+orders in an additive combination of orders, which are estimated on the
+log scale, are restricted to \eqn{[-m, m]} on that scale during the outer
+iterations, i.e. to \eqn{[e^{-m}, e^{m}]}, with \eqn{m} this value.
+Defaults to \code{10}.}
+
+\item{reml_hyperprior}{\code{NULL} (the default) or a numeric vector
+\code{c(a, b)} of values of at least 1: a Beta(a, b) prior on each
+\code{rho} hyper-parameter, which is added to the criterion minimised by the
+outer iterations, as a function of \code{rho} itself. Values close to 1,
+e.g. \code{c(1.01, 1.01)}, act as a weak barrier away from 0 and 1. The
+restricted log-likelihood returned and printed does not include it.}
+
 \item{line_search_mult}{A multiplier for the step when line searches take
 place. Defaults to \code{1}.}
 
@@ -84,8 +115,10 @@ to \code{Eigen::SimplicialLLT}). If explicitly set to \code{"Cholesky"},
 \code{super} is automatically forced to \code{TRUE} and \code{Matrix::Cholesky}
 is used with \code{super = TRUE}. Only recommended with \code{Matrix(>=1.8-0)}.}
 
-\item{phi.tol}{A numeric convergence tolerance threshold for the model's
-spatial \code{phi} parameters. Defaults to \code{1e-5}.}
+\item{phi.tol}{Bounds the \code{rho} parameters of \code{"car"} and
+\code{"bym2"} models away from 0 and 1. Defaults to \code{1e-5}. (It no longer
+sets the small ridge that makes intrinsic structure matrices proper, which is
+now fixed at \code{1e-9}, so that it doesn't affect the restricted likelihood.)}
 
 \item{grad_mult}{A numeric penalty coefficient applied during outer REML optimization.
 If any unpenalised inner optimization gradient coordinate exceeds an absolute

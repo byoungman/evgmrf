@@ -2,7 +2,7 @@
 % Please edit documentation in R/simulate.R
 \name{simulate.evgmrf}
 \alias{simulate.evgmrf}
-\title{Simulations from a fitted \code{evgmrf} object}
+\title{Simulations from a Fitted \code{evgmrf} Object}
 \usage{
 \method{simulate}{evgmrf}(
   object,
@@ -50,8 +50,12 @@ Defaults to \code{FALSE}.}
 \code{\link[stats]{simulate}}.}
 }
 \value{
-A \code{list} or \code{array} of simulated paths structured according
-to the choice of \code{simplify2array} and \code{decompose}.
+An object of class \code{"simulate.evgmrf"}, which has methods
+\code{print}, \code{summary}, \code{as.data.frame} and \code{as.array};
+see \code{\link{evgmrf-classes}}. It is a \code{list} of simulated paths
+structured according to the choice of \code{simplify2array} and
+\code{decompose}, as in earlier versions, or an \code{array} if a single
+\code{prob} is supplied.
 }
 \description{
 Simulates parameters or quantiles from the posterior or predictive
@@ -70,6 +74,7 @@ data(COorder)
 COmxprcp <- COorder$prcp[, 1, , ]
 m_gev <- evgmrf(COmxprcp)
 sim_paths <- simulate(m_gev, nsim = 100, type = "response")
+summary(sim_paths)
 }
 
 }
@@ -78,5 +83,5 @@ Youngman, B. D. (2022). evgam: An R Package for Generalized Additive Extreme
 Value Models. Journal of Statistical Software. \doi{10.18637/jss.v103.i03}
 }
 \seealso{
-\code{\link{evgmrf}}, \code{\link{predict.evgmrf}}
+\code{\link{evgmrf}}, \code{\link{predict.evgmrf}}, \code{\link{evgmrf-classes}}
 }

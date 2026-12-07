@@ -2,7 +2,7 @@
 % Please edit documentation in R/evgmrf.R
 \name{evgmrf}
 \alias{evgmrf}
-\title{Fitting extreme value distributions with parameters that vary according to Gaussian Markov random fields}
+\title{Fitting Extreme Value Distributions with Parameters that Vary According to Gaussian Markov Random Fields}
 \usage{
 evgmrf(
   z,
@@ -11,7 +11,7 @@ evgmrf(
   formula,
   covariates,
   weights = 1,
-  inits.method = "different",
+  inits.method = "steps",
   W,
   order = 1,
   lambda0,
@@ -28,7 +28,8 @@ evgmrf(
   hyper = list(kappa = -1),
   hyper_start,
   hyper.jitter = missing(hyper_start),
-  supernodal = FALSE
+  supernodal = FALSE,
+  init.newton.steps = 2L
 )
 }
 \arguments{
@@ -39,8 +40,11 @@ a matrix is expected. If an \eqn{r}-largest family is chosen, an array must be p
 See \code{\link{family.evgmrf}} for details on supported families and required
 data formats. Defaults to \code{"gev"}.}
 
-\item{model}{A character string specifying the GMRF structural framework. See
-\code{\link{model.evgmrf}}. Defaults to \code{"icar"}.}
+\item{model}{A character vector giving the GMRF model for each parameter of the
+distribution, or of length one to use the same for all. Each element is one of
+\code{"icar"} (the default), \code{"car"}, \code{"bym"}, \code{"bym2"},
+\code{"bym3"} or \code{"random"}, or \code{NA} for a parameter with no GMRF.
+Any other value is an error. See \code{\link{model.evgmrf}}.}
 
 \item{formula}{A \code{formula} or \code{list} of \code{formula}s for any fixed effects.
 Defaults to \code{ ~ -1}, which means intercept- and fixed-effect-free forms.}
@@ -51,9 +55,9 @@ and dimensions compatible with \code{z}.}
 \item{weights}{An array or matrix or scalar of weights for each value in \code{z}.
 Defaults to \code{1}.}
 
-\item{inits.method}{A character string specifying how initial parameter values should
-be chosen: \code{"different"} (Default) uses different values for each points
-based on point-wise optima; \code{"same"} uses the same values.}
+\item{inits.method}{How to obtain starting values. Use \code{"different"}
+for site-specific fits, \code{"same"} for a shared fit, or \code{"steps"}
+for site-specific moment estimates followed by unpenalized Newton steps.}
 
 \item{W}{An optional square adjacency matrix defining the spatial neighbor relationships.}
 
@@ -104,7 +108,10 @@ are jittered slightly to identify improvement. Defaults to \code{TRUE} unless
 \code{hyper_start} is used.}
 
 \item{supernodal}{Logical; activates CHOLMOD supernodal sparse matrix factorization
-settings. Defaults to \code{FALSE}.}
+settings. Defaults to \code{FALSE}. See the section on OpenBLAS threads.}
+
+\item{init.newton.steps}{Maximum number of Newton steps when
+\code{inits.method = "steps"}. Use zero for moment starts alone.}
 }
 \value{
 An object of class \code{evgmrf} containing localized parameter arrays
@@ -152,10 +159,12 @@ estimated on the log scale.
 \code{"bym2"}, estimated on the probit scale.
 \item \code{epsilon}: positive precision of the unstructured component of
 \code{"bym"}, estimated on the log scale.
-\item \code{nu}: vector of values in \eqn{(0, 1)} weighting the
-second- and third-order components when \code{order} includes 2 and/or
-3 (\code{"icar"} only), with one element per order above 1 and
-estimated on the probit scale.
+\item \code{nu}: vector of positive values weighting the
+higher-order components of an additive combination of orders
+(\code{"icar"} only), relative to the lowest order, whose weight is one.
+It has one element per order above the lowest, e.g. one for
+\code{order = 1:2} or \code{2:3} and two for \code{1:3}, and is
+estimated on the log scale.
 }
 For \code{"bym3"} the hyperparameters are the arguments of the relevant
 function in \code{bymfns}, excluding the first. Each must be given a fixed
@@ -170,6 +179,22 @@ it in \code{hyper_start}, otherwise the whole argument is treated as a
 single list. If \code{hyper_start} is missing, starting values are chosen
 automatically.
 }
+\section{OpenBLAS threads}{
+
+When \code{supernodal = TRUE} and R uses OpenBLAS, using many BLAS threads can
+slow down sparse factorization. Try one BLAS thread first and compare fit
+times on your data. \code{sessionInfo()} reports the BLAS library used by R.
+
+Set the thread limit in the environment before starting R or RStudio.
+For an OpenMP build of OpenBLAS, set \code{OMP_NUM_THREADS=1}. On Linux, you can
+launch a fresh RStudio session with this shell command after quitting
+RStudio.
+\preformatted{OMP_NUM_THREADS=1 rstudio}
+For a pthreads build of OpenBLAS, use \code{OPENBLAS_NUM_THREADS=1} instead.
+\code{OMP_NUM_THREADS} can also affect other OpenMP code in the same R session.
+See the \href{https://github.com/OpenMathLib/OpenBLAS/blob/develop/docs/runtime_variables.md}{OpenBLAS runtime settings}.
+}
+
 \examples{
 
 data(COorder)

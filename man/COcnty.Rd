@@ -3,7 +3,7 @@
 \docType{data}
 \name{COcnty}
 \alias{COcnty}
-\title{Colorado county annual maxima of daily precipitation}
+\title{Colorado County Annual Maxima of Daily Precipitation}
 \format{
 A list with three components:
 \describe{

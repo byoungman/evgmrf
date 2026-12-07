@@ -37,3 +37,7 @@
 .rlarge_fns$trans <- list(function(x) x, function(x) exp(x), function(x) 1.5 / (1 + exp(-x)) - 1)
 .rlarge_fns$names <- list(link = c('location', 'logscale', 'transshape'),
                     response = c('location', 'scale', 'shape'))
+
+# Same parameters and shape link as the GEV, so the same quantiles
+.rlarge_fns$quantile <- function(p, location, scale, shape) .qgev(p, location, scale, shape)
+.rlarge_fns$quantile0 <- .qgev0

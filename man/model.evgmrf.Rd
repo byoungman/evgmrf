@@ -20,7 +20,8 @@ models are available:
 \item \code{"icar"}: Intrinsic conditional autoregressive model, with
 \eqn{\Omega = \kappa Q} and \eqn{\kappa > 0}. Its hyper-parameter is
 \eqn{\log \kappa}.
-\item \code{"car"}: Proper conditional autoregressive model, with
+\item \code{"car"}: Proper conditional autoregressive model of
+Leroux et al. (2000), with
 \eqn{\Omega = \kappa [\rho Q + (1 - \rho) I]} and
 \eqn{0 \le \rho \le 1}, where \eqn{I} is the identity matrix. The case
 \eqn{\rho \to 1} corresponds to the ICAR model and
@@ -35,6 +36,11 @@ Gaussian component with precision \eqn{\kappa I / (1 - \rho)}, where
 Its hyper-parameters are \eqn{(\log \kappa, \Phi^{-1}(\rho))}. Setting
 \code{decompose = TRUE} in \code{plot} and \code{predict} separates
 the spatial and independent parts.
+\item \code{"bym"}: Besag-York-Mollie model, with
+\eqn{\Omega = \kappa Q + \epsilon I} and \eqn{\epsilon > 0}. Its
+hyper-parameters are \eqn{(\log \kappa, \log \epsilon)}.
+\item \code{"random"}: Independent Gaussian effects, with
+\eqn{\Omega = \kappa I}. Its hyper-parameter is \eqn{\log \kappa}.
 \item \code{"bym3"}: As \code{"bym2"}, but with an independent component
 that has a (not necessarily Gaussian) distribution that is specified by
 the user, and which may have parameters that need estimating. See

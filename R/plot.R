@@ -59,93 +59,12 @@
 plot.evgmrf <- function(x, which, polygons, lims, nlev = 15L, edge.drop, 
                         mfrow, mfcol, plot.args = list(asp = 1), show = TRUE, ...) 
 {
-  out <- do.call(predict.evgmrf, list(object = x, ...))
-  if (!all(unique(sapply(out, class)) %in% c('matrix', 'array')))
-    out <- unlist(out, recursive = FALSE)
-  if (missing(which)) {
-    which <- seq_along(out)
-  } else {
-    if (!is.numeric(which))
-      which <- unlist(lapply(which, grep, names(out)))
-  }
-  out <- out[which]
-  nms <- names(out)
-  has_se <- grep('se.', nms)
-  if ((x$holes && is.null(x$index)) && (x$holes && is.null(x$index)))
+  if (x$holes && is.null(x$index))
     stop("Can't plot an object with holes if index not supplied here or to evgmrf().")
-  if (missing(polygons)) {
-    if (!missing(edge.drop))
-      out <- lapply(out, .drop.edge, edrop = edge.drop)
-  }
-  if (missing(lims)) {
-    lims <- lapply(out, range, na.rm = TRUE)
-  }
-  if (length(nlev) == 1)
-    nlev <- rep(nlev, length(out))
-  plots <- list()
-  if(length(plot.args) == 1)
-    plot.args <- lapply(seq_along(out), function(.) plot.args)
-  plot.args <- lapply(plot.args, function(x) {
-    if (is.null(x$asp)) x$asp <- 1
-    x
-  })
-  if (length(has_se)) {
-    for (i in has_se) {
-      if (is.null(plot.args[[i]]$col.regions))
-        plot.args[[i]]$col.regions <- hcl.colors(100)
-    }
-  }
-  if (missing(polygons)) {
-    for (i in 1:length(out)) {
-      plot.args.i <- plot.args[[i]]
-      plot.args.i$at <- pretty(lims[[i]], nlev[i])
-      plot.args.i$main <- nms[i]
-      if (1 %in% dim(out[[i]])) {
-        if (dim(out[[i]])[1] == 1) {
-          xlab == 'column'
-        } else {
-          xlab = 'row'
-        }
-        plot.args.i$x <- data.frame(estimate = as.vector(out[[i]]), 
-                                    index = seq_len(length(out[[i]])))
-        plot.args.i$formula <- estimate ~ index
-        plot.args.i$xlab <- xlab
-        plot.args.i$type <- 'l'
-        plots[[i]] <- do.call(lattice::xyplot, plot.args.i)
-      } else {
-        plot.args.i$x <- out[[i]]
-        plots[[i]] <- do.call(lattice::levelplot, plot.args.i)
-      }
-    }
-  } else {
-    for (i in 1:length(out)) {
-      plot.args.i <- plot.args[[i]]
-      plot.args.i$n <- nlev[i]
-      plot.args.i$main <- nms[i]
-      plot.args.i$polys <- polygons
-      plot.args.i$values <- out[[i]]
-      plots[[i]] <- do.call(.plot.polygons, plot.args.i)
-    }
-  }
-  if (!('decompose' %in% ...names())) {
-    decompose <- FALSE
-  } else {
-    decompose <- list(...)$decompose
-  }
-  if (missing(mfrow) && missing(mfcol)) {
-    nrc <- rev(n2mfrow(length(out)))
-    lm <- matrix(1:(nrc[1] * nrc[2]), nrc[1], byrow = length(has_se))
-  } else {
-    if (!missing(mfrow)) {
-      lm <- matrix(1:(mfrow[1] * mfrow[2]), mfrow[1], byrow = TRUE)
-    } else {
-      lm <- matrix(1:(mfcol[1] * mfcol[2]), mfcol[1])
-    }
-  }
-  if (show) {
-    gridExtra::grid.arrange(grobs = plots, layout_matrix = lm)
-  }
-  invisible(plots)
+  out <- do.call(predict.evgmrf, list(object = x, ...))
+  plot.predict.evgmrf(out, which = which, polygons = polygons, lims = lims,
+                      nlev = nlev, edge.drop = edge.drop, mfrow = mfrow,
+                      mfcol = mfcol, show = show, plot.args = plot.args)
 }
 
 .plot.polygons <- function(polys, values, n = 15, main = '', ...) {

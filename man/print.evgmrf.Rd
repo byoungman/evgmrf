@@ -2,7 +2,7 @@
 % Please edit documentation in R/S3.R
 \name{print.evgmrf}
 \alias{print.evgmrf}
-\title{Print a fitted \code{evgmrf} object}
+\title{Print a Fitted \code{evgmrf} Object}
 \usage{
 \method{print}{evgmrf}(x, ...)
 }
@@ -12,10 +12,13 @@
 \item{...}{not used}
 }
 \value{
-The call of the \code{evgmrf} object
+The \code{evgmrf} object, invisibly.
 }
 \description{
-Print a fitted \code{evgmrf} object
+Prints the call, the family, the grid size, the GMRF structure of each
+parameter, the estimated hyper-parameters and the log-likelihoods. Use
+\code{\link{summary.evgmrf}} for the parametric terms and their standard
+errors.
 }
 \examples{
 

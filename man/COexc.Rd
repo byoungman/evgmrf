@@ -3,7 +3,7 @@
 \docType{data}
 \name{COexc}
 \alias{COexc}
-\title{Colorado daily precipitation above 20mm}
+\title{Colorado Daily Precipitation Above 20mm}
 \format{
 A list of length three
 }

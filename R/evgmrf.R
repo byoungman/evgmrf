@@ -1,4 +1,4 @@
-#' Fitting extreme value distributions with parameters that vary according to Gaussian Markov random fields
+#' Fitting Extreme Value Distributions with Parameters that Vary According to Gaussian Markov Random Fields
 #'
 #' Fits extreme value distributions where one or more parameters vary across space or
 #' structures using a Gaussian Markov random field (GMRF) framework.
@@ -8,17 +8,22 @@
 #' @param family A character string specifying the extreme value error distribution.
 #'   See \code{\link{family.evgmrf}} for details on supported families and required
 #'   data formats. Defaults to \code{"gev"}.
-#' @param model A character string specifying the GMRF structural framework. See
-#'   \code{\link{model.evgmrf}}. Defaults to \code{"icar"}.
+#' @param model A character vector giving the GMRF model for each parameter of the
+#'   distribution, or of length one to use the same for all. Each element is one of
+#'   \code{"icar"} (the default), \code{"car"}, \code{"bym"}, \code{"bym2"},
+#'   \code{"bym3"} or \code{"random"}, or \code{NA} for a parameter with no GMRF.
+#'   Any other value is an error. See \code{\link{model.evgmrf}}.
 #' @param formula A \code{formula} or \code{list} of \code{formula}s for any fixed effects.
 #'   Defaults to ` ~ -1`, which means intercept- and fixed-effect-free forms.
 #' @param covariates A \code{list} of covariates with names matching those in \code{formula}
 #'   and dimensions compatible with \code{z}.
 #' @param weights An array or matrix or scalar of weights for each value in `z`.
 #'   Defaults to `1`.
-#' @param inits.method A character string specifying how initial parameter values should
-#'   be chosen: \code{"different"} (Default) uses different values for each points
-#'   based on point-wise optima; \code{"same"} uses the same values.
+#' @param inits.method How to obtain starting values. Use \code{"different"}
+#'   for site-specific fits, \code{"same"} for a shared fit, or \code{"steps"}
+#'   for site-specific moment estimates followed by unpenalized Newton steps.
+#' @param init.newton.steps Maximum number of Newton steps when
+#'   \code{inits.method = "steps"}. Use zero for moment starts alone.
 #' @param W An optional square adjacency matrix defining the spatial neighbor relationships.
 #' @param order A scalar or vector specifying autoregressive order. See
 #'   \code{\link{model.evgmrf}}. Defaults to `1`.
@@ -54,7 +59,7 @@
 #'   are jittered slightly to identify improvement. Defaults to \code{TRUE} unless
 #'   \code{hyper_start} is used.
 #' @param supernodal Logical; activates CHOLMOD supernodal sparse matrix factorization
-#'   settings. Defaults to `FALSE`.
+#'   settings. Defaults to `FALSE`. See the section on OpenBLAS threads.
 #'
 #' @details
 #' In general the last two dimensions of \code{z} will define the grid size in
@@ -94,10 +99,12 @@
 #'     \code{"bym2"}, estimated on the probit scale.
 #'   \item \code{epsilon}: positive precision of the unstructured component of
 #'     \code{"bym"}, estimated on the log scale.
-#'   \item \code{nu}: vector of values in \eqn{(0, 1)} weighting the
-#'     second- and third-order components when \code{order} includes 2 and/or
-#'     3 (\code{"icar"} only), with one element per order above 1 and
-#'     estimated on the probit scale.
+#'   \item \code{nu}: vector of positive values weighting the
+#'     higher-order components of an additive combination of orders
+#'     (\code{"icar"} only), relative to the lowest order, whose weight is one.
+#'     It has one element per order above the lowest, e.g. one for
+#'     \code{order = 1:2} or \code{2:3} and two for \code{1:3}, and is
+#'     estimated on the log scale.
 #' }
 #' For \code{"bym3"} the hyperparameters are the arguments of the relevant
 #' function in \code{bymfns}, excluding the first. Each must be given a fixed
@@ -111,6 +118,20 @@
 #' it in \code{hyper_start}, otherwise the whole argument is treated as a
 #' single list. If \code{hyper_start} is missing, starting values are chosen
 #' automatically.
+#'
+#' @section OpenBLAS threads:
+#' When `supernodal = TRUE` and R uses OpenBLAS, using many BLAS threads can
+#' slow down sparse factorization. Try one BLAS thread first and compare fit
+#' times on your data. `sessionInfo()` reports the BLAS library used by R.
+#'
+#' Set the thread limit in the environment before starting R or RStudio.
+#' For an OpenMP build of OpenBLAS, set `OMP_NUM_THREADS=1`. On Linux, you can
+#' launch a fresh RStudio session with this shell command after quitting
+#' RStudio.
+#' \preformatted{OMP_NUM_THREADS=1 rstudio}
+#' For a pthreads build of OpenBLAS, use `OPENBLAS_NUM_THREADS=1` instead.
+#' `OMP_NUM_THREADS` can also affect other OpenMP code in the same R session.
+#' See the \href{https://github.com/OpenMathLib/OpenBLAS/blob/develop/docs/runtime_variables.md}{OpenBLAS runtime settings}.
 #'
 #' @return An object of class \code{evgmrf} containing localized parameter arrays
 #'   and structural optimization summaries.
@@ -144,7 +165,7 @@ evgmrf <- function(z,
                    formula,
                    covariates,
                    weights = 1,
-                   inits.method = 'different',
+                   inits.method = 'steps',
                    W,
                    order = 1,
                    lambda0,
@@ -159,7 +180,8 @@ evgmrf <- function(z,
                    hyper = list(kappa = -1),
                    hyper_start,
                    hyper.jitter = missing(hyper_start),
-                   supernodal = FALSE
+                   supernodal = FALSE,
+                   init.newton.steps = 2L
 ) {
   # hyper.jitter's default depends on missing(hyper_start), so evaluate it
   # before missing arguments are replaced by NULL below
@@ -174,6 +196,10 @@ evgmrf <- function(z,
   if (missing(ny)) ny <- NULL
   if (missing(index)) index <- NULL
   if (missing(hyper_start)) hyper_start <- NULL
+  .check_evgmrf_inputs(z, family, model, formula, covariates, weights,
+                       inits.method, W, order, args, control, trace, outer,
+                       gamma, nx, ny, index, auto.weights, bymfns, hyper,
+                       hyper_start, hyper.jitter, supernodal)
   model <- tolower(model)
   args <- replace(.args0, names(args), args)
   control <- replace(evgmrf.control(), names(control), control)
@@ -192,12 +218,16 @@ evgmrf <- function(z,
     u <- pg$u
   }
   no_data <- sapply(lapply(zl, is.finite), sum) == 0
-  zl[no_data] <- NA
-  wl[no_data] <- NA
+  # empty cells: a 0-row matrix keeps the r-largest C++ (which needs a matrix
+  # per cell) happy and contributes nothing; other families keep a scalar NA
+  na_cell <- function(x) if (is.matrix(x)) matrix(NA_real_, 0, ncol(x)) else NA_real_
+  zl[no_data] <- lapply(zl[no_data], na_cell)
+  wl[no_data] <- lapply(wl[no_data], na_cell)
   
   ## likelihood setup and initial values --------------------------------------
   fam <- .evgmrf_family(family, zl, wl, dat$n, dat$here, args, gamma, bymfns,
-                        inits.method, u)
+                        inits.method, u, init.newton.steps = init.newton.steps,
+                        init.control = control)
   .ld <- fam$likdata
   .lf <- fam$likfns
   
@@ -220,7 +250,7 @@ evgmrf <- function(z,
     if (nW != dat$n)
       stop(paste('Supplied W dimension not compatible with data size:', nW, '!=', dat$n))
   }
-  Qd0 <- .makeQ_data(dat$nx, dat$ny, model, order, des$nX1, W, bymfns, hyper)
+  Qd0 <- .makeQ_data(dat$nx, dat$ny, model, order, des$nX1, W, bymfns, hyper, trace)
   
   .ld$Xl <- des$Xl
   .ld$Xlc <- des$Xlc
@@ -240,9 +270,8 @@ evgmrf <- function(z,
   st <- .evgmrf_start(des$p0v, hyper0, Qd0, .ld, .lf, control$refine.inits)
   .ld <- st$likdata
   
-  ## REML optimisation --------------------------------------------------------
-  fit <- .evgmrf_reml(st$lambda0, .ld, .lf, Qd0, outer, control, trace,
-                      hyper.jitter)
+  ## hyperparameter estimation, by REML ---------------------------------------
+  fit <- .evgmrf_reml(st$lambda0, .ld, .lf, Qd0, outer, control, trace, hyper.jitter)
   
   ## assemble output ----------------------------------------------------------
   .evgmrf_output(fit$out, fit$likdata, .lf, family, dat, des, model, order,

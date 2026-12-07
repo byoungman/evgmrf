@@ -153,21 +153,18 @@
   }
 }
 
-.search_Q0 <- function(pars, likdata, likfns, Q, hyper) {
-  gH <- .d12_Q(pars, likdata, likfns, Q, hyper)
+.search_Q0 <- function(pars, likdata, likfns, Q, hyper,
+                      gH = .d12_Q(pars, likdata, likfns, Q, hyper),
+                      chol_factor = NULL, perturb.tol = 1e-2, perturb.mult = 5) {
   H <- gH$H
-  D <- Matrix::Diagonal(nrow(H), 1 / sqrt(pmax(Matrix::diag(H), 1e-8)))
-  H <- D %*% H %*% D
-  b <- as.vector(D %*% gH$g)
-  H <- .perturb(H, b, likdata$opts.perturb$tol, likdata$opts.perturb$mult)
-  cholH <- attr(H, 'chol')
-  stp <- D %*% cholH$z
-  ldet <- cholH$logdet_A
-  ldet <- ldet  - 2 * sum(log(Matrix::diag(D)))
-  iD <- Matrix::Diagonal(nrow(H), sqrt(Matrix::diag(H)))
-  H <- iD %*% H %*% iD
-  attr(H, 'ldet') <- ldet
-  attr(gH$g, 'ldet') <- ldet
+  scale <- 1 / sqrt(pmax(Matrix::diag(H), 1e-8))
+  D <- Matrix::Diagonal(x = scale)
+  H <- as(D %*% H %*% D, "generalMatrix")
+  b <- scale * gH$g
+  if (is.null(chol_factor)) chol_factor <- .chol_analyze_simplicial(H)
+  pert <- .perturb_simplicial(H, b, chol_factor, perturb.tol, perturb.mult)
+  stp <- scale * .chol_solve_dense_simplicial(chol_factor, b)
+  attr(gH$g, 'ldet') <- pert$ldet - 2 * sum(log(scale))
   attr(stp, 'gradient') <- gH$g
   stp
 }

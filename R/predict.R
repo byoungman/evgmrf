@@ -1,4 +1,4 @@
-#' Predictions and standard errors from a fitted \code{evgmrf} object
+#' Predictions and Standard Errors from a Fitted \code{evgmrf} Object
 #'
 #' Obtains predicted values, extreme value quantiles, and associated standard 
 #' errors from a fitted Gaussian Markov random field spatial extremes model.
@@ -11,7 +11,9 @@
 #' @param se.fit Logical; if `TRUE`, calculates associated standard errors for the 
 #'   predictions alongside point estimates. Defaults to `FALSE`.
 #' @param prob A scalar or vector of probabilities mapping to the target extreme value 
-#'   quantiles to be estimated. Defaults to `NULL`.
+#'   quantiles to be estimated, e.g. \code{prob = 1 - 1 / 100} for 100-year
+#'   return levels from a \code{"gev"} fit. Defaults to `NULL`. For quantiles
+#'   from parameters computed outside the model, see \code{\link{gev_quantile}}.
 #' @param nx,ny Positive integers giving the numbers of grid points in the
 #'   first (\code{nx}) and second (\code{ny}) dimensions of the spatial grid. 
 #'   Defaults to \code{object$nx} and \code{object$nx}, respectively. 
@@ -65,15 +67,23 @@
 #' Youngman, B. D. (2022). evgam: An R Package for Generalized Additive Extreme
 #' Value Models. Journal of Statistical Software. \doi{10.18637/jss.v103.i03}
 #'
-#' @seealso \code{\link{evgmrf}}, \code{\link{simulate.evgmrf}}, \code{\link{family.evgmrf}}
+#' @seealso \code{\link{evgmrf}}, \code{\link{gev_quantile}}, \code{\link{simulate.evgmrf}}, \code{\link{family.evgmrf}},
+#'   \code{\link{evgmrf-classes}}
 #'
-#' @return If \code{se.fit = FALSE}, the function returns a \code{list} or \code{array} of 
-#'   point predictions. If \code{se.fit = TRUE}, it returns a nested \code{list} containing:
+#' @return If \code{simplify2array = FALSE} (the default), an object of class
+#'   \code{"predict.evgmrf"}, which has methods \code{print}, \code{plot},
+#'   \code{as.data.frame}, \code{as.array}, \code{as.matrix}, \code{confint},
+#'   \code{\link{estimates}} and \code{\link{se}}; see \code{\link{evgmrf-classes}}.
+#'   If \code{se.fit = FALSE}, it is a \code{list} of matrices of point predictions
+#'   (one per parameter, or per quantile if \code{prob} is supplied). If
+#'   \code{se.fit = TRUE}, it is a \code{list} containing:
 #'   \itemize{
 #'     \item \code{fitted}: The point predictions or quantiles mapped to the grid layout.
 #'     \item \code{se}: The associated standard errors matched element-for-element to the 
 #'       shapes inside \code{fitted}.
 #'   }
+#'   These can be accessed as before, e.g. with \code{$fitted}. If
+#'   \code{simplify2array = TRUE}, a plain \code{array} is returned.
 #' 
 #' @examples
 #' \donttest{
@@ -86,6 +96,8 @@
 #' 
 #' # Calculate point estimates and standard errors for the 95th percentile
 #' q_preds <- predict(m_gev, prob = 0.95, se.fit = TRUE, se.method = "direct")
+#' estimates(q_preds)
+#' head(as.data.frame(q_preds))
 #' }
 #' 
 #' @export
@@ -96,6 +108,10 @@ predict.evgmrf <- function(object, type = 'link', se.fit = FALSE, prob = NULL, i
                            nsim = 1e3, decompose = FALSE, random2zero = c(FALSE, FALSE), drop.parametric = TRUE, 
                            openmp = object$control$openmp, threads = object$control$threads, 
                            supernodal = FALSE,  ...) {
+  .check_predict_inputs(object, type, se.fit, prob, index, nx, ny, set2NA,
+                        simplify2array, xid, yid, loop, progress, chunksize,
+                        se.method, nsim, decompose, random2zero,
+                        drop.parametric, supernodal)
   if (type != "link" & decompose)
     stop("Decomposed parameters only available for type = 'link'.")
   type0 <- type
@@ -289,6 +305,7 @@ predict.evgmrf <- function(object, type = 'link', se.fit = FALSE, prob = NULL, i
           se[[i]] <- se[[i]] * attr(object$unlink, 'deriv')[[i]](out0[[i]])
       }
       se <- lapply(se, matrix, object$nx, object$ny)
+      se <- lapply(se, function(x) x[xid, yid, drop = FALSE])
       names(se) <- names(out)
     }
     if (type == 'quantile') {
@@ -358,7 +375,7 @@ predict.evgmrf <- function(object, type = 'link', se.fit = FALSE, prob = NULL, i
     if (set2NA)
       se <- lapply(se, function(x) {x[object$no_data] <- NA; x})
   }
-  if (drop.parametric) {
+  if (drop.parametric && !is.array(out)) {
     gonner <- replace(logical(length(out)), grep('parametric', names(out)), TRUE)
     out <- out[!gonner]
     if (se.fit) 
@@ -366,6 +383,8 @@ predict.evgmrf <- function(object, type = 'link', se.fit = FALSE, prob = NULL, i
   }
   if (se.fit)
     out <- list(fitted = out, se = se)
+  if (!simplify2array)
+    out <- .new_predict(out, object, type, prob, se.fit, decompose, xid, yid)
   out
 }
 

@@ -20,6 +20,11 @@
   attr(out, 'penalized') <- as.numeric(fit$objective)
   out <- out + (1 / likdata$gamma) * .5 * attr(fit$gradient, 'ldet')
   out <- out - (1 / likdata$gamma) * .5 * attr(Q, 'logdet')
+  ## optional Beta(a, b) hyperprior on the rho hyperparameters, as a function of
+  ## rho itself (no Jacobian); kept apart so that the REML value can be reported without it
+  prior <- .hyperprior(pars, Qd, likdata$hyperprior)
+  out <- out + prior
+  attr(prior, 'beta') <- NULL
   # out <- out + likdata$control$par_mult * sum(unlist(mapply('-', split(pars, Qd$spl), Qd$target))^2)
   attr(out, 'beta') <- fit$par
   attr(out, 'gradient') <- fit$gradient
@@ -31,7 +36,18 @@
   attr(out, 'diagHessian') <- fit$diagHessian
   attr(out, 'idiagHessian') <- fit$idiagHessian
   attr(out, 'betal') <- NULL
+  attr(out, 'prior') <- as.numeric(prior)
   out
+}
+
+## minus the log of a Beta(a, b) density for each rho, up to a constant; zero
+## if hp is NULL
+.hyperprior <- function(pars, Qd, hp) {
+  if (is.null(hp)) return(0)
+  isrho <- grepl("^rho", rownames(Qd$hyper_swap))
+  x <- as.vector(pars)[isrho]
+  if (!length(x)) return(0)
+  -(hp[1] - 1) * sum(pnorm(x, log.p = TRUE)) - (hp[2] - 1) * sum(pnorm(-x, log.p = TRUE))
 }
 
 .reml1 <- function(pars, likdata, likfns, Qd, alpha, makeQ, eps = 5e-3, direction = 'backward') {

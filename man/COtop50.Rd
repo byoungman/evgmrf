@@ -3,7 +3,7 @@
 \docType{data}
 \name{COtop50}
 \alias{COtop50}
-\title{Colorado daily precipitation top 50}
+\title{Colorado Daily Precipitation Top 50}
 \format{
 A list with three components:
 \describe{

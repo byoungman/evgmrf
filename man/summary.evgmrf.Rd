@@ -3,7 +3,7 @@
 \name{summary.evgmrf}
 \alias{summary.evgmrf}
 \alias{print.summary.evgmrf}
-\title{Summary method for a fitted \code{evgmrf} object}
+\title{Summary Method for a Fitted \code{evgmrf} Object}
 \usage{
 \method{summary}{evgmrf}(object, ...)
 
@@ -20,7 +20,7 @@
 A \code{summary.evgmrf} object
 }
 \description{
-Summary method for a fitted \code{evgmrf} object
+Summary Method for a Fitted \code{evgmrf} Object
 }
 \details{
 The main purpose of \code{summary.evgmrf} is to make clear the model that

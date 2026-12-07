@@ -26,6 +26,7 @@ double aldgmrfld0(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::v
     
     mu = pars(0, j);
     lpsi = pars(1, j);
+    const double scale = exp(lpsi);
 
     m = yc(j).size(); // number of obs
     yv = yc(j);
@@ -36,7 +37,7 @@ double aldgmrfld0(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma::v
       y = yv(k);
       w = wv(k);
       
-      res = (y - mu) / exp(lpsi);
+      res = (y - mu) / scale;
       nllh += w * lpsi;
       
       if (res <= -C) {
@@ -89,6 +90,10 @@ arma::mat aldgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
     
     mu = pars(0, j);
     lpsi = pars(1, j);
+    const double scale = exp(lpsi);
+    const double quadratic_scale = C * exp(2 * lpsi);
+    const double lower_tail = 2 * ((tau - 1) / scale);
+    const double upper_tail = 2 * (tau / scale);
     
     m = yc(j).size(); // number of obs
     yv = yc(j);
@@ -98,14 +103,14 @@ arma::mat aldgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
       
       y = yv(k);
       w = wv(k);
-      res = (y - mu) / exp(lpsi);
+      res = (y - mu) / scale;
       
       if (res <= -C) {
         
-        ee1 = exp(lpsi);
+        ee1 = scale;
         ee2 = tau - 1;
         ee6 = 2 * (ee2 * (y - mu)/ee1);
-        ee7 = 2 * (ee2/ee1);
+        ee7 = lower_tail;
         
         out(j, 0) += w * (-ee7);
         out(j, 1) += w * (1 - ee6);
@@ -118,7 +123,7 @@ arma::mat aldgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
         if (res < 0.0) {
           
           ee1 = 1 - tau;
-          ee2 = C * exp(2 * lpsi);
+          ee2 = quadratic_scale;
           ee3 = y - mu;
           ee5 = ee1 * ee3/ee2;
           ee7 = ee1 * ee3 * ee3/ee2;
@@ -133,7 +138,7 @@ arma::mat aldgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
           
           if (res <= C) {
             
-            ee1 = C * exp(2 * lpsi);
+            ee1 = quadratic_scale;
             ee2 = y - mu;
             ee5 = tau * ee2/ee1;
             ee7 = tau * ee2 * ee2/ee1;
@@ -146,9 +151,9 @@ arma::mat aldgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
             
           } else {
             
-            ee1 = exp(lpsi);
+            ee1 = scale;
             ee2 = 2 * (tau * (y - mu)/ee1);
-            ee3 = 2 * (tau/ee1);
+            ee3 = upper_tail;
             
             out(j, 0) += w * (-ee3);
             out(j, 1) += w * (1 - ee2);
@@ -191,6 +196,10 @@ arma::mat aldgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma
     
     mu = pars(0, j);
     lpsi = pars(1, j);
+    const double scale = exp(lpsi);
+    const double quadratic_scale = C * exp(2 * lpsi);
+    const double lower_tail = 2 * ((tau - 1) / scale);
+    const double upper_tail = 2 * (tau / scale);
     
     m = yc(j).size(); // number of obs
     yv = yc(j);
@@ -202,14 +211,14 @@ arma::mat aldgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma
       
       y = yv(k);
       w = wv(k);
-      res = (y - mu) / exp(lpsi);
+      res = (y - mu) / scale;
       
       if (res <= -C) {
         
-        ee1 = exp(lpsi);
+        ee1 = scale;
         ee2 = tau - 1;
         ee6 = 2 * (ee2 * (y - mu)/ee1);
-        ee7 = 2 * (ee2/ee1);
+        ee7 = lower_tail;
         
         g(j, k, 0) = w * (-ee7);
         g(j, k, 1) = w * (1 - ee6);
@@ -222,7 +231,7 @@ arma::mat aldgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma
         if (res < 0.0) {
           
           ee1 = 1 - tau;
-          ee2 = C * exp(2 * lpsi);
+          ee2 = quadratic_scale;
           ee3 = y - mu;
           ee5 = ee1 * ee3/ee2;
           ee7 = ee1 * ee3 * ee3/ee2;
@@ -237,7 +246,7 @@ arma::mat aldgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma
           
           if (res <= C) {
             
-            ee1 = C * exp(2 * lpsi);
+            ee1 = quadratic_scale;
             ee2 = y - mu;
             ee5 = tau * ee2/ee1;
             ee7 = tau * ee2 * ee2/ee1;
@@ -250,9 +259,9 @@ arma::mat aldgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arma
             
           } else {
             
-            ee1 = exp(lpsi);
+            ee1 = scale;
             ee2 = 2 * (tau * (y - mu)/ee1);
-            ee3 = 2 * (tau/ee1);
+            ee3 = upper_tail;
             
             g(j, k, 0) = w * (-ee3);
             g(j, k, 1) = w * (1 - ee2);

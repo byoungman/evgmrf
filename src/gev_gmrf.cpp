@@ -19,7 +19,7 @@ int n = yc.n_rows; // number of locations
 int m;
 
 double y, w, mu, lpsi, txi, xi;
-double ee1, ee2;
+double ee1;
 double nllh = 0.0;
 
 arma::vec yv, wv;
@@ -30,6 +30,9 @@ for (int i=0; i < n; i++) {
   lpsi = pars(1, i);
   txi = pars(2, i);
   xi = 1.5 / (1.0 + exp(-txi)) - 1.0;
+  const double scale = exp(lpsi);
+  const double inverse_shape = 1.0 / xi;
+  const double log_coefficient = inverse_shape + 1.0;
   
   m = yc(i).size(); // number of obs
   yv = yc(i);
@@ -42,7 +45,7 @@ for (int i=0; i < n; i++) {
     
     if(std::isfinite(y)) {
       
-      ee1 = xi * (y - mu) / exp(lpsi);
+      ee1 = xi * (y - mu) / scale;
       
       if (ee1 <= -1.0) {
         
@@ -51,8 +54,7 @@ for (int i=0; i < n; i++) {
         
       } else {
       
-        ee2 = 1.0 / xi;
-        nllh += w * (lpsi + (ee2 + 1.0) * log1p(ee1) + R_pow(1.0 + ee1, -ee2));
+        nllh += w * (lpsi + log_coefficient * log1p(ee1) + R_pow(1.0 + ee1, -inverse_shape));
         
       }
       
@@ -78,10 +80,10 @@ arma::mat tgevgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
   
   arma::mat out = arma::mat(n, 9, arma::fill::zeros);
   
-  double ee2, ee3, ee4, ee5, ee6, ee7, ee9;
-  double ee10, ee11, ee12, ee13, ee14, ee15, ee16, ee17, ee18;
-  double ee20, ee21, ee22, ee23, ee25, ee27, ee28, ee29;
-  double ee30, ee31, ee33, ee34;
+  double ee7, ee9;
+  double ee10, ee12, ee14, ee16, ee17, ee18;
+  double ee21, ee22, ee23, ee25, ee27, ee29;
+  double ee33, ee34;
   
   arma::vec yv, wv;
   
@@ -90,6 +92,20 @@ arma::mat tgevgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
     mu = pars(0, j);
     lpsi = pars(1, j);
     txi = pars(2, j);
+    const double ee2 = exp(-txi);
+    const double ee3 = 1 + ee2;
+    const double ee4 = 1.5/ee3;
+    const double ee5 = ee4 - 1;
+    const double ee6 = exp(lpsi);
+    const double ee11 = 1/ee5;
+    const double ee13 = 1 + ee11;
+    const double ee15 = R_pow(ee3, 2);
+    const double ee20 = ee3 * ee5;
+    const double ee28 = ee13 * ee5;
+    const double ee30 = ee15 * ee6;
+    const double ee31 = R_pow(ee5, 2);
+    const double scale_squared = R_pow(ee6, 2);
+    const double ee11_plus_two = ee11 + 2;
     
     m = yc(j).size(); // number of obs
     yv = yc(j);
@@ -102,32 +118,20 @@ arma::mat tgevgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
       
       if(std::isfinite(y)) {
       
-      ee2 = exp(-txi);
-      ee3 = 1 + ee2;
-      ee4 = 1.5/ee3;
-      ee5 = ee4 - 1;
-      ee6 = exp(lpsi);
       ee7 = y - mu;
       ee9 = ee5 * ee7/ee6;
       ee10 = ee9 + 1;
-      ee11 = 1/ee5;
       ee12 = R_pow(ee10, ee11);
-      ee13 = 1 + ee11;
       ee14 = ee10 * ee6;
-      ee15 = R_pow(ee3, 2);
       ee16 = log1p(ee9);
       ee17 = 1/ee12;
       ee18 = R_pow(ee10, ee13);
-      ee20 = ee3 * ee5;
       ee21 = 1 + ee17;
       ee22 = 1.5 * (ee16/(ee12 * ee5));
       ee23 = 1.5/ee12;
       ee25 = (((ee23 - 1.5 * ee5) * ee7/ee14 + 1.5) * ee13 - (1.5 +  ee22)/ee5)/ee10 * ee2;
       ee27 = ((4.5/ee20 - 3) * ee2/ee3 + 1.5) * ee16;
-      ee28 = ee13 * ee5;
       ee29 = ee13 * ee7;
-      ee30 = ee15 * ee6;
-      ee31 = R_pow(ee5, 2);
       ee33 = 1.5 * (ee7/(ee18 * ee6));
       ee34 = ee4 - ee21;
       
@@ -135,7 +139,7 @@ arma::mat tgevgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
       out(j, 1) += w * ((ee17 - ee28) * ee7/ee14 + 1);
       out(j, 2) += w * ((((ee23 - 1.5) * ee16/ee5 - ee33)/ee5 + 1.5 * (ee29/
         ee14)) * ee2/ee15);
-      out(j, 3) += w * (-(ee13 * ee34 * ee5/(R_pow(ee10, 2) * R_pow(ee6, 2))));
+      out(j, 3) += w * (-(ee13 * ee34 * ee5/(R_pow(ee10, 2) * scale_squared)));
       out(j, 4) += w * ((((ee21 - ee4) * ee7/ee14 + 1) * ee13 * ee5 - ee17)/
         ee10/ee6);
       out(j, 5) += w * (-(ee25/ee30));
@@ -143,8 +147,8 @@ arma::mat tgevgmrfld12(arma::mat pars, arma::field<arma::vec> yc, arma::field<ar
         ee7/ee6));
       out(j, 7) += w * (-(ee25 * ee7/ee30));
       out(j, 8) += w * ((((((2.25/ee20 - 3) * ee2/ee3 + 1.5)/ee18 - 1.5 *
-        ((1.5 * (ee16/(ee18 * ee31)) - 1.5 * (ee29/(R_pow(ee10, (ee11 +
-        2)) * ee6))) * ee2/ee15)) * ee7/ee6 + (ee27 + (1.5 * ((ee22 -
+        ((1.5 * (ee16/(ee18 * ee31)) - 1.5 * (ee29/(R_pow(ee10, ee11_plus_two) * ee6))) * ee2/ee15)) * ee7/ee6 +
+          (ee27 + (1.5 * ((ee22 -
         ee33) * ee16/ee5) - 2.25 * (ee7/ee14)) * ee2/ee15 +
         (2.25 * (ee2 * ee7/(ee10 * ee15 * ee6)) - ee27)/ee12)/ee5)/
           ee5 - (((2.25 * (ee7/(ee10 * ee3 * ee6)) - 3) * ee2/ee3 + 1.5) *
@@ -172,10 +176,10 @@ arma::mat tgevgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
   arma::mat h = arma::mat(n, 6, arma::fill::zeros);
   arma::cube g = arma::cube(n, m, 3, arma::fill::zeros);
   
-  double ee2, ee3, ee4, ee5, ee6, ee7, ee9;
-  double ee10, ee11, ee12, ee13, ee14, ee15, ee16, ee17, ee18;
-  double ee20, ee21, ee22, ee23, ee25, ee27, ee28, ee29;
-  double ee30, ee31, ee33, ee34;
+  double ee7, ee9;
+  double ee10, ee12, ee14, ee16, ee17, ee18;
+  double ee21, ee22, ee23, ee25, ee27, ee29;
+  double ee33, ee34;
   
   arma::vec yv, wv;
   
@@ -184,6 +188,20 @@ arma::mat tgevgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
     mu = pars(0, j);
     lpsi = pars(1, j);
     txi = pars(2, j);
+    const double ee2 = exp(-txi);
+    const double ee3 = 1 + ee2;
+    const double ee4 = 1.5/ee3;
+    const double ee5 = ee4 - 1;
+    const double ee6 = exp(lpsi);
+    const double ee11 = 1/ee5;
+    const double ee13 = 1 + ee11;
+    const double ee15 = R_pow(ee3, 2);
+    const double ee20 = ee3 * ee5;
+    const double ee28 = ee13 * ee5;
+    const double ee30 = ee15 * ee6;
+    const double ee31 = R_pow(ee5, 2);
+    const double scale_squared = R_pow(ee6, 2);
+    const double ee11_plus_two = ee11 + 2;
     
     m = yc(j).size(); // number of obs
     yv = yc(j);
@@ -196,32 +214,20 @@ arma::mat tgevgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
       
       if (std::isfinite(y)) {
         
-        ee2 = exp(-txi);
-        ee3 = 1 + ee2;
-        ee4 = 1.5/ee3;
-        ee5 = ee4 - 1;
-        ee6 = exp(lpsi);
         ee7 = y - mu;
         ee9 = ee5 * ee7/ee6;
         ee10 = ee9 + 1;
-        ee11 = 1/ee5;
         ee12 = R_pow(ee10, ee11);
-        ee13 = 1 + ee11;
         ee14 = ee10 * ee6;
-        ee15 = R_pow(ee3, 2);
         ee16 = log1p(ee9);
         ee17 = 1/ee12;
         ee18 = R_pow(ee10, ee13);
-        ee20 = ee3 * ee5;
         ee21 = 1 + ee17;
         ee22 = 1.5 * (ee16/(ee12 * ee5));
         ee23 = 1.5/ee12;
         ee25 = (((ee23 - 1.5 * ee5) * ee7/ee14 + 1.5) * ee13 - (1.5 +  ee22)/ee5)/ee10 * ee2;
         ee27 = ((4.5/ee20 - 3) * ee2/ee3 + 1.5) * ee16;
-        ee28 = ee13 * ee5;
         ee29 = ee13 * ee7;
-        ee30 = ee15 * ee6;
-        ee31 = R_pow(ee5, 2);
         ee33 = 1.5 * (ee7/(ee18 * ee6));
         ee34 = ee4 - ee21;
         
@@ -229,7 +235,7 @@ arma::mat tgevgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
         g(j, k, 1) = w * ((ee17 - ee28) * ee7/ee14 + 1);
         g(j, k, 2) = w * ((((ee23 - 1.5) * ee16/ee5 - ee33)/ee5 + 1.5 * (ee29/
           ee14)) * ee2/ee15);
-        h(j, 0) += w * (-(ee13 * ee34 * ee5/(R_pow(ee10, 2) * R_pow(ee6, 2))));
+        h(j, 0) += w * (-(ee13 * ee34 * ee5/(R_pow(ee10, 2) * scale_squared)));
         h(j, 1) += w * ((((ee21 - ee4) * ee7/ee14 + 1) * ee13 * ee5 - ee17)/
           ee10/ee6);
         h(j, 2) += w * (-(ee25/ee30));
@@ -237,8 +243,8 @@ arma::mat tgevgmrfldJ(arma::mat pars, arma::field<arma::vec> yc, arma::field<arm
           ee7/ee6));
         h(j, 4) += w * (-(ee25 * ee7/ee30));
         h(j, 5) += w * ((((((2.25/ee20 - 3) * ee2/ee3 + 1.5)/ee18 - 1.5 *
-          ((1.5 * (ee16/(ee18 * ee31)) - 1.5 * (ee29/(R_pow(ee10, (ee11 +
-          2)) * ee6))) * ee2/ee15)) * ee7/ee6 + (ee27 + (1.5 * ((ee22 -
+          ((1.5 * (ee16/(ee18 * ee31)) - 1.5 * (ee29/(R_pow(ee10, ee11_plus_two) * ee6))) * ee2/ee15)) * ee7/ee6 +
+          (ee27 + (1.5 * ((ee22 -
           ee33) * ee16/ee5) - 2.25 * (ee7/ee14)) * ee2/ee15 +
           (2.25 * (ee2 * ee7/(ee10 * ee15 * ee6)) - ee27)/ee12)/ee5)/
             ee5 - (((2.25 * (ee7/(ee10 * ee3 * ee6)) - 3) * ee2/ee3 + 1.5) *
@@ -275,9 +281,9 @@ arma::cube tgevgmrfldJarr(arma::mat pars, arma::field<arma::vec> yc, arma::field
   
   arma::cube g = arma::cube(n, m, 3, arma::fill::zeros);
   
-  double ee2, ee3, ee4, ee5, ee6, ee7, ee9;
-  double ee10, ee11, ee12, ee13, ee14, ee15, ee16, ee17, ee18;
-  double ee23, ee28, ee29;
+  double ee7, ee9;
+  double ee10, ee12, ee14, ee16, ee17, ee18;
+  double ee23, ee29;
   double ee33;
   
   arma::vec yv, wv;
@@ -287,6 +293,15 @@ arma::cube tgevgmrfldJarr(arma::mat pars, arma::field<arma::vec> yc, arma::field
     mu = pars(0, j);
     lpsi = pars(1, j);
     txi = pars(2, j);
+    const double ee2 = exp(-txi);
+    const double ee3 = 1 + ee2;
+    const double ee4 = 1.5/ee3;
+    const double ee5 = ee4 - 1;
+    const double ee6 = exp(lpsi);
+    const double ee11 = 1/ee5;
+    const double ee13 = 1 + ee11;
+    const double ee15 = R_pow(ee3, 2);
+    const double ee28 = ee13 * ee5;
     
     m = yc(j).size(); // number of obs
     yv = yc(j);
@@ -299,19 +314,11 @@ arma::cube tgevgmrfldJarr(arma::mat pars, arma::field<arma::vec> yc, arma::field
       
       if (std::isfinite(y)) {
         
-        ee2 = exp(-txi);
-        ee3 = 1 + ee2;
-        ee4 = 1.5/ee3;
-        ee5 = ee4 - 1;
-        ee6 = exp(lpsi);
         ee7 = y - mu;
         ee9 = ee5 * ee7/ee6;
         ee10 = ee9 + 1;
-        ee11 = 1/ee5;
         ee12 = R_pow(ee10, ee11);
-        ee13 = 1 + ee11;
         ee14 = ee10 * ee6;
-        ee15 = R_pow(ee3, 2);
         ee16 = log1p(ee9);
         ee17 = 1/ee12;
         ee18 = R_pow(ee10, ee13);
@@ -321,7 +328,6 @@ arma::cube tgevgmrfldJarr(arma::mat pars, arma::field<arma::vec> yc, arma::field
         ee23 = 1.5/ee12;
 //        ee25 = (((ee23 - 1.5 * ee5) * ee7/ee14 + 1.5) * ee13 - (1.5 +  ee22)/ee5)/ee10 * ee2;
 //        ee27 = ((4.5/ee20 - 3) * ee2/ee3 + 1.5) * ee16;
-        ee28 = ee13 * ee5;
         ee29 = ee13 * ee7;
 //        ee30 = ee15 * ee6;
 //        ee31 = R_pow(ee5, 2);
@@ -536,6 +542,7 @@ double tgevgmrfld0_omp(const arma::mat& pars, const arma::field<arma::vec>& yc, 
     txi = pars(2, i);
     xi = 1.5 / (1.0 + std::exp(-txi)) - 1.0;
     ee2 = 1.0 / xi;
+    const double log_coefficient = ee2 + 1.0;
     
     const arma::vec& yv = yc(i);
     const arma::vec& wv = wc(i);
@@ -558,7 +565,7 @@ double tgevgmrfld0_omp(const arma::mat& pars, const arma::field<arma::vec>& yc, 
           
         } else {
           
-          local_nllh += w * (lpsi + (ee2 + 1.0) * std::log1p(ee1) + std::pow(1.0 + ee1, -ee2));
+          local_nllh += w * (lpsi + log_coefficient * std::log1p(ee1) + std::pow(1.0 + ee1, -ee2));
           
         }
         
@@ -593,10 +600,10 @@ arma::mat tgevgmrfld12_omp(const arma::mat& pars, const arma::field<arma::vec>& 
   
   double y, w, mu, lpsi, txi;
   
-  double ee2, ee3, ee4, ee5, ee6, ee7, ee9;
-  double ee10, ee11, ee12, ee13, ee14, ee15, ee16, ee17, ee18;
-  double ee20, ee21, ee22, ee23, ee25, ee27, ee28, ee29;
-  double ee30, ee31, ee33, ee34;
+  double ee7, ee9;
+  double ee10, ee12, ee14, ee16, ee17, ee18;
+  double ee21, ee22, ee23, ee25, ee27, ee29;
+  double ee33, ee34;
   
   // Use static scheduling to ensure deterministic order
 #pragma omp for schedule(static)
@@ -605,6 +612,20 @@ arma::mat tgevgmrfld12_omp(const arma::mat& pars, const arma::field<arma::vec>& 
     mu = pars(0, j);
     lpsi = pars(1, j);
     txi = pars(2, j);
+    const double ee2 = exp(-txi);
+    const double ee3 = 1 + ee2;
+    const double ee4 = 1.5/ee3;
+    const double ee5 = ee4 - 1;
+    const double ee6 = exp(lpsi);
+    const double ee11 = 1/ee5;
+    const double ee13 = 1 + ee11;
+    const double ee15 = R_pow(ee3, 2);
+    const double ee20 = ee3 * ee5;
+    const double ee28 = ee13 * ee5;
+    const double ee30 = ee15 * ee6;
+    const double ee31 = R_pow(ee5, 2);
+    const double scale_squared = R_pow(ee6, 2);
+    const double ee11_plus_two = ee11 + 2;
     
     const arma::vec& yv = yc(j);
     const arma::vec& wv = wc(j);
@@ -617,32 +638,20 @@ arma::mat tgevgmrfld12_omp(const arma::mat& pars, const arma::field<arma::vec>& 
       
       if(std::isfinite(y)) {
         
-        ee2 = exp(-txi);
-        ee3 = 1 + ee2;
-        ee4 = 1.5/ee3;
-        ee5 = ee4 - 1;
-        ee6 = exp(lpsi);
         ee7 = y - mu;
         ee9 = ee5 * ee7/ee6;
         ee10 = ee9 + 1;
-        ee11 = 1/ee5;
         ee12 = R_pow(ee10, ee11);
-        ee13 = 1 + ee11;
         ee14 = ee10 * ee6;
-        ee15 = R_pow(ee3, 2);
         ee16 = log1p(ee9);
         ee17 = 1/ee12;
         ee18 = R_pow(ee10, ee13);
-        ee20 = ee3 * ee5;
         ee21 = 1 + ee17;
         ee22 = 1.5 * (ee16/(ee12 * ee5));
         ee23 = 1.5/ee12;
         ee25 = (((ee23 - 1.5 * ee5) * ee7/ee14 + 1.5) * ee13 - (1.5 +  ee22)/ee5)/ee10 * ee2;
         ee27 = ((4.5/ee20 - 3) * ee2/ee3 + 1.5) * ee16;
-        ee28 = ee13 * ee5;
         ee29 = ee13 * ee7;
-        ee30 = ee15 * ee6;
-        ee31 = R_pow(ee5, 2);
         ee33 = 1.5 * (ee7/(ee18 * ee6));
         ee34 = ee4 - ee21;
         
@@ -650,7 +659,7 @@ arma::mat tgevgmrfld12_omp(const arma::mat& pars, const arma::field<arma::vec>& 
         out(j, 1) += w * ((ee17 - ee28) * ee7/ee14 + 1);
         out(j, 2) += w * ((((ee23 - 1.5) * ee16/ee5 - ee33)/ee5 + 1.5 * (ee29/
           ee14)) * ee2/ee15);
-        out(j, 3) += w * (-(ee13 * ee34 * ee5/(R_pow(ee10, 2) * R_pow(ee6, 2))));
+        out(j, 3) += w * (-(ee13 * ee34 * ee5/(R_pow(ee10, 2) * scale_squared)));
         out(j, 4) += w * ((((ee21 - ee4) * ee7/ee14 + 1) * ee13 * ee5 - ee17)/
           ee10/ee6);
         out(j, 5) += w * (-(ee25/ee30));
@@ -658,8 +667,8 @@ arma::mat tgevgmrfld12_omp(const arma::mat& pars, const arma::field<arma::vec>& 
           ee7/ee6));
         out(j, 7) += w * (-(ee25 * ee7/ee30));
         out(j, 8) += w * ((((((2.25/ee20 - 3) * ee2/ee3 + 1.5)/ee18 - 1.5 *
-          ((1.5 * (ee16/(ee18 * ee31)) - 1.5 * (ee29/(R_pow(ee10, (ee11 +
-          2)) * ee6))) * ee2/ee15)) * ee7/ee6 + (ee27 + (1.5 * ((ee22 -
+          ((1.5 * (ee16/(ee18 * ee31)) - 1.5 * (ee29/(R_pow(ee10, ee11_plus_two) * ee6))) * ee2/ee15)) * ee7/ee6 +
+          (ee27 + (1.5 * ((ee22 -
           ee33) * ee16/ee5) - 2.25 * (ee7/ee14)) * ee2/ee15 +
           (2.25 * (ee2 * ee7/(ee10 * ee15 * ee6)) - ee27)/ee12)/ee5)/
             ee5 - (((2.25 * (ee7/(ee10 * ee3 * ee6)) - 3) * ee2/ee3 + 1.5) *
